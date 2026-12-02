@@ -10,5 +10,11 @@ export default async function handler(
   res: ServerResponse,
 ): Promise<void> {
   await connectDatabase(env.mongodbUri);
-  app(req as never, res as never);
+
+  await new Promise<void>((resolve, reject) => {
+    res.on("finish", resolve);
+    res.on("close", resolve);
+    res.on("error", reject);
+    app(req as never, res as never);
+  });
 }

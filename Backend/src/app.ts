@@ -30,6 +30,14 @@ export function createApp() {
 
   app.use(express.json());
 
+  app.get("/", (_req, res) => {
+    res.json({
+      service: "Learning LMS API",
+      status: "ok",
+      health: "/api/health",
+    });
+  });
+
   app.use("/api/health", healthRouter);
   app.use("/api/auth", authRouter);
   app.use("/api/admin", adminRouter);
