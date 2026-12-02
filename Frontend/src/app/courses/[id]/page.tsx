@@ -1,0 +1,190 @@
+"use client";
+
+import Link from "next/link";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { useAuth } from "@/context/auth-context";
+import { apiFetch } from "@/lib/api";
+import { formatMoney, type CourseDetail, type EnrollmentItem, type LessonItem } from "@/lib/types";
+
+function CourseDetailContent() {
+  const { id } = useParams<{ id: string }>();
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const { user } = useAuth();
+
+  const [course, setCourse] = useState<CourseDetail | null>(null);
+  const [isEnrolled, setIsEnrolled] = useState(false);
+  const [previewLesson, setPreviewLesson] = useState<LessonItem | null>(null);
+  const [error, setError] = useState("");
+  const [busyPlan, setBusyPlan] = useState<string | null>(null);
+
+  useEffect(() => {
+    apiFetch<{ course: CourseDetail }>(`/courses/${id}`)
+      .then((data) => setCourse(data.course))
+      .catch((err: Error) => setError(err.message));
+  }, [id]);
+
+  useEffect(() => {
+    if (!user) return;
+    apiFetch<{ enrollments: EnrollmentItem[] }>("/payments/my-enrollments")
+      .then((data) => {
+        const active = data.enrollments.some(
+          (e) => e.courseId?._id === id && e.status === "active",
+        );
+        setIsEnrolled(active);
+      })
+      .catch(() => {});
+  }, [id, user]);
+
+  const startCheckout = async (planType: "one_time" | "monthly") => {
+    if (!user) {
+      router.push("/login");
+      return;
+    }
+    setError("");
+    setBusyPlan(planType);
+    try {
+      const data = await apiFetch<{ checkoutUrl: string }>("/payments/checkout", {
+        method: "POST",
+        body: JSON.stringify({ courseId: id, planType }),
+      });
+      if (data.checkoutUrl) window.location.href = data.checkoutUrl;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Checkout failed");
+      setBusyPlan(null);
+    }
+  };
+
+  if (error && !course) {
+    return (
+      <main className="container">
+        <div className="alert alert-error">{error}</div>
+      </main>
+    );
+  }
+  if (!course) {
+    return (
+      <main className="container">
+        <div className="card">Loading course...</div>
+      </main>
+    );
+  }
+
+  const checkoutState = searchParams.get("checkout");
+  const teacherName = typeof course.teacherId === "object" ? course.teacherId.name : "Instructor";
+  const isOwner = typeof course.teacherId === "object" && user?.id === course.teacherId._id;
+
+  return (
+    <main className="container">
+      {checkoutState === "success" && (
+        <div className="alert alert-success">
+          Payment received! If Stripe webhook finished, your lessons are now unlocked.
+        </div>
+      )}
+      {checkoutState === "canceled" && (
+        <div className="alert">Checkout canceled — no charge was made.</div>
+      )}
+      {error && <div className="alert alert-error">{error}</div>}
+
+      <section className="card" style={{ padding: "1.75rem" }}>
+        <div className="between">
+          <span className="badge badge-primary">{course.status}</span>
+          <span className="muted">By {teacherName} · {course.enrolledCount} students</span>
+        </div>
+
+        <h1 style={{ marginTop: "0.75rem", fontSize: "1.9rem" }}>{course.title}</h1>
+        <p className="muted mt-1">{course.description}</p>
+
+        <div className="row mt-3">
+          {isEnrolled || isOwner ? (
+            <Link href={`/learn/${course._id}`} className="btn btn-accent">
+              Open Course Player
+            </Link>
+          ) : (
+            <>
+              {course.pricing.oneTimePriceCents ? (
+                <button
+                  onClick={() => startCheckout("one_time")}
+                  disabled={busyPlan !== null}
+                  className="btn"
+                >
+                  {busyPlan === "one_time"
+                    ? "Redirecting..."
+                    : `Buy Once ${formatMoney(course.pricing.oneTimePriceCents)} (Non-refundable)`}
+                </button>
+              ) : null}
+
+              {course.pricing.monthlyPriceCents ? (
+                <button
+                  onClick={() => startCheckout("monthly")}
+                  disabled={busyPlan !== null}
+                  className="btn btn-secondary"
+                >
+                  {busyPlan === "monthly"
+                    ? "Redirecting..."
+                    : `Subscribe ${formatMoney(course.pricing.monthlyPriceCents)}/mo (Pro-rata cancel)`}
+                </button>
+              ) : null}
+            </>
+          )}
+        </div>
+      </section>
+
+      {previewLesson?.videoUrl && (
+        <section className="card mt-3">
+          <div className="between" style={{ marginBottom: "0.75rem" }}>
+            <h3>Free Preview: {previewLesson.title}</h3>
+            <button onClick={() => setPreviewLesson(null)} className="btn btn-secondary btn-sm">
+              Close
+            </button>
+          </div>
+          <video controls src={previewLesson.videoUrl} style={{ width: "100%", borderRadius: 10, maxHeight: 420, background: "#000" }} />
+        </section>
+      )}
+
+      <section className="mt-3">
+        <h2 style={{ marginBottom: "0.85rem" }}>Course Syllabus</h2>
+        <div className="grid">
+          {course.modules.map((mod, mIdx) => (
+            <div key={mod._id ?? mIdx} className="card">
+              <h3>{mod.title}</h3>
+              <div className="grid mt-2" style={{ gap: "0.6rem" }}>
+                {mod.lessons.map((lesson, lIdx) => (
+                  <div key={lesson._id ?? lIdx} className="between" style={{ padding: "0.65rem 0.85rem", borderRadius: 10, background: "var(--bg-elevated)" }}>
+                    <div>
+                      <span>{lesson.title}</span>
+                      {lesson.isFreePreview && (
+                        <span className="badge badge-success" style={{ marginLeft: 8 }}>
+                          Free Preview
+                        </span>
+                      )}
+                    </div>
+                    {lesson.videoUrl ? (
+                      <button
+                        onClick={() => setPreviewLesson(lesson)}
+                        className="btn btn-secondary btn-sm"
+                      >
+                        Watch
+                      </button>
+                    ) : (
+                      <span className="badge">Locked</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    </main>
+  );
+}
+
+export default function CourseDetailPage() {
+  return (
+    <Suspense fallback={<main className="container"><div className="card">Loading course...</div></main>}>
+      <CourseDetailContent />
+    </Suspense>
+  );
+}
