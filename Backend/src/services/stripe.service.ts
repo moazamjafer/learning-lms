@@ -66,6 +66,8 @@ export class StripeService {
             currency: course.pricing.currency,
             unit_amount: unitAmount,
             product_data: {
+              // Managed Payments (enabled by default) requires an eligible product tax code.
+              tax_code: "txcd_10000000", // General - Electronically Supplied Services (Managed Payments eligible)
               name: course.title,
               description:
                 planType === "one_time"
