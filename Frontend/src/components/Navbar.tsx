@@ -17,8 +17,10 @@ export function Navbar() {
     <header className="nav">
       <div className="nav-inner">
         <Link href="/" className="brand">
-          <span className="badge badge-primary">LMS</span>
-          <span>Learning Academy</span>
+          <span className="badge badge-primary" style={{ boxShadow: "0 0 14px rgba(99, 102, 241, 0.45)" }}>
+            LMS
+          </span>
+          <span className="gradient-title">Learning Academy</span>
         </Link>
 
         <nav className="nav-links">

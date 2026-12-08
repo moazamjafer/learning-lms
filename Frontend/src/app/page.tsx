@@ -39,25 +39,29 @@ export default function HomePage() {
   return (
     <main className="container">
       <section className="hero-card">
-        <span className="badge badge-primary">Tutor Multi-Instructor LMS</span>
-        <h1 style={{ fontSize: "2.25rem", marginTop: "0.75rem", letterSpacing: "-0.025em" }}>
-          Learn Directly From Approved Tutors
+        <div className="row">
+          <span className="badge badge-primary">NEXT-GEN TUTOR LMS</span>
+          <span className="badge badge-success">HD Cloud + Stripe</span>
+        </div>
+
+        <h1 className="gradient-title" style={{ fontSize: "2.5rem", marginTop: "0.85rem", letterSpacing: "-0.03em", lineHeight: 1.15 }}>
+          Master Modern Skills With Approved Tutors
         </h1>
-        <p className="muted mt-1" style={{ maxWidth: 620 }}>
+        <p className="muted mt-1" style={{ maxWidth: 640, fontSize: "1rem" }}>
           Watch free preview lessons before enrolling, pay one-time or subscribe monthly
-          with Stripe, and track your completion step by step.
+          with Stripe, and track your completion live.
         </p>
 
         <div className="row mt-3">
           <input
             className="input"
-            style={{ maxWidth: 340 }}
+            style={{ maxWidth: 360 }}
             placeholder="Search courses or instructors..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
           <Link href="/register" className="btn">
-            Start Teaching or Learning
+            Start Teaching or Learning &rarr;
           </Link>
         </div>
 
@@ -76,8 +80,8 @@ export default function HomePage() {
 
       <section className="mt-3">
         <div className="between" style={{ marginBottom: "1rem" }}>
-          <h2>Published Courses</h2>
-          <span className="muted">{filtered.length} available</span>
+          <h2>Explore Courses</h2>
+          <span className="badge">{filtered.length} live</span>
         </div>
 
         {error && <div className="alert alert-error">{error}</div>}

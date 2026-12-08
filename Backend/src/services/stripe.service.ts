@@ -59,6 +59,7 @@ export class StripeService {
 
     const session = await stripe.checkout.sessions.create({
       mode: planType === "one_time" ? "payment" : "subscription",
+      managed_payments: { enabled: false },
       customer_email: studentEmail,
       line_items: [
         {
