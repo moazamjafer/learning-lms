@@ -3,12 +3,14 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { CourseCard } from "@/components/CourseCard";
+import { useAuth } from "@/context/auth-context";
 import { apiFetch } from "@/lib/api";
 import type { CourseListItem } from "@/lib/types";
 
 type PriceFilter = "all" | "under50" | "monthly";
 
 export default function HomePage() {
+  const { user } = useAuth();
   const [courses, setCourses] = useState<CourseListItem[]>([]);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<PriceFilter>("all");
@@ -60,9 +62,11 @@ export default function HomePage() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          <Link href="/register" className="btn">
-            Start Teaching or Learning &rarr;
-          </Link>
+          {!user && (
+            <Link href="/register" className="btn">
+              Start Teaching or Learning &rarr;
+            </Link>
+          )}
         </div>
 
         <div className="row mt-2">

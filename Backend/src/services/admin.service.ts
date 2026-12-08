@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { AppError } from "../middleware/errorHandler.js";
+import { Course } from "../models/course.model.js";
 import { User, type TeacherStatus } from "../models/user.model.js";
 
 export type ManageableTeacherStatus = Extract<TeacherStatus, "approved" | "banned">;
@@ -39,6 +40,15 @@ export class AdminService {
     }
 
     await user.save();
+
+    if (status === "banned") {
+      // Stop new sales while preserving access for already-enrolled students (DEC-007).
+      await Course.updateMany(
+        { teacherId: user._id, status: "published" },
+        { status: "archived" },
+      );
+    }
+
     return user;
   }
 

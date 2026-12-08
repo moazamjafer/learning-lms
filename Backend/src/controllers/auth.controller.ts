@@ -44,4 +44,14 @@ export class AuthController {
       next(err);
     }
   }
+
+  static async applyTeacher(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { bio } = req.body as { bio?: string };
+      const result = await AuthService.applyAsTeacher(req.user!.id, bio);
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  }
 }

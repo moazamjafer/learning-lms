@@ -113,4 +113,34 @@ export class AuthService {
     }
     return user;
   }
+
+  static async applyAsTeacher(userId: string, bio?: string): Promise<AuthResponse> {
+    const user = await User.findById(userId);
+    if (!user) {
+      throw new AppError(404, "User not found");
+    }
+    if (user.roles.includes("teacher")) {
+      throw new AppError(400, `Teacher application already ${user.teacherProfile.status}`);
+    }
+
+    user.roles.push("teacher");
+    user.teacherProfile = {
+      status: "pending",
+      bio: bio ?? "",
+      appliedAt: new Date(),
+    };
+    await user.save();
+
+    const token = this.generateToken(user);
+    return {
+      token,
+      user: {
+        id: user._id.toString(),
+        name: user.name,
+        email: user.email,
+        roles: user.roles,
+        teacherStatus: user.teacherProfile.status,
+      },
+    };
+  }
 }

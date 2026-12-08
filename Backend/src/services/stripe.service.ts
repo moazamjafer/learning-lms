@@ -5,6 +5,7 @@ import { AppError } from "../middleware/errorHandler.js";
 import { Course } from "../models/course.model.js";
 import { Enrollment, type PlanType } from "../models/enrollment.model.js";
 import { LedgerEntry } from "../models/ledgerEntry.model.js";
+import { User } from "../models/user.model.js";
 
 export function getStripeClient(): Stripe {
   if (!env.stripe.secretKey) {
@@ -27,6 +28,11 @@ export class StripeService {
     const course = await Course.findById(courseId);
     if (!course || course.status !== "published") {
       throw new AppError(404, "Published course not found");
+    }
+
+    const teacher = await User.findById(course.teacherId).select("teacherProfile");
+    if (!teacher || teacher.teacherProfile.status !== "approved") {
+      throw new AppError(403, "This instructor is currently unavailable for new enrollments");
     }
     if (course.teacherId.toString() === studentId) {
       throw new AppError(400, "Teachers cannot enroll in their own course");

@@ -3,10 +3,12 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { RoleGuard } from "@/components/RoleGuard";
-import { apiFetch } from "@/lib/api";
+import { useAuth } from "@/context/auth-context";
+import { apiFetch, setStoredToken } from "@/lib/api";
 import type { EnrollmentItem, StudentProgressSummary } from "@/lib/types";
 
 export default function StudentDashboardPage() {
+  const { user, refreshUser } = useAuth();
   const [summary, setSummary] = useState<StudentProgressSummary | null>(null);
   const [enrollments, setEnrollments] = useState<EnrollmentItem[]>([]);
   const [message, setMessage] = useState("");
@@ -46,11 +48,36 @@ export default function StudentDashboardPage() {
     }
   };
 
+  const applyAsTeacher = async () => {
+    setError("");
+    setMessage("");
+    try {
+      const res = await apiFetch<{ token: string }>("/auth/apply-teacher", {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      setStoredToken(res.token);
+      await refreshUser();
+      setMessage("Teacher application submitted! Waiting for Admin approval.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Application failed");
+    }
+  };
+
   return (
     <RoleGuard role="student">
       <main className="container">
-        <h1>My Learning</h1>
-        <p className="muted mt-1">Track your individual courses and overall completion progress.</p>
+        <div className="between">
+          <div>
+            <h1>My Learning</h1>
+            <p className="muted mt-1">Track your individual courses and overall completion progress.</p>
+          </div>
+          {user && !user.roles.includes("teacher") && (
+            <button onClick={applyAsTeacher} className="btn btn-secondary btn-sm">
+              Apply to Become a Teacher
+            </button>
+          )}
+        </div>
 
         {error && <div className="alert alert-error mt-2">{error}</div>}
         {message && <div className="alert alert-success mt-2">{message}</div>}
