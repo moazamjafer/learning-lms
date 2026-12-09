@@ -106,3 +106,12 @@
 ### 17. Progress Tracking: `$addToSet` Idempotency & Dynamic Intersection
 - Storing `completedLessonIds` in a dedicated `Progress` collection (unique `(studentId, courseId)`) keeps `Course` and `User` documents lean.
 - MongoDB `$addToSet` makes "Mark Complete" idempotent against double-clicks; computing completion `%` by **intersecting** `completedLessonIds` against current `Course.modules` lesson IDs prevents `>100%` bugs when Teachers add or remove lessons.
+
+### 18. AI Agent Pattern: ReAct (Reason + Act)
+- **Simple GPT (Chat mode):** User message → LLM → direct text response. Good for open questions, summaries, explanations.
+- **Agent mode (ReAct):** User task → LLM reasons → selects a tool → tool executes → LLM observes result → LLM gives final answer. Repeats up to N iterations.
+- **Tools are functions** with JSON Schema definitions; the LLM picks which to call by matching the user's intent to tool descriptions.
+- **Pluggable provider:** Abstract `LLMProvider` interface with a `MockLLMProvider` (works without API keys for dev/demo) and `OpenAILLMProvider` (real LLM API). Switch via `LLM_MODE` / `LLM_API_KEY` env vars.
+- **Security:** Chat is scoped to a course session owned by the authenticated user; tool results never expose raw DB internals.
+- Storing `completedLessonIds` in a dedicated `Progress` collection (unique `(studentId, courseId)`) keeps `Course` and `User` documents lean.
+- MongoDB `$addToSet` makes "Mark Complete" idempotent against double-clicks; computing completion `%` by **intersecting** `completedLessonIds` against current `Course.modules` lesson IDs prevents `>100%` bugs when Teachers add or remove lessons.

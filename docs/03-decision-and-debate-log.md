@@ -24,6 +24,7 @@
 | **DEC-014** | Separate Deployment Auth (`CORS` + `Bearer` JWT) | `[Finalized]` | Frontend and Backend deploy separately; use `Authorization: Bearer <JWT>` with strict `CORS` origin allowlist to avoid cross-site cookie blocking. | 2026-11-29 |
 | **DEC-015** | User Identity Schema (`roles[]` Array + `teacherProfile` Object) | `[Finalized]` | Use `roles: ("student" | "teacher" | "admin")[]` + `teacherProfile: { status: "none" | "pending" | "approved" | "banned" }` to isolate permissions cleanly without wiping student rights on ban. | 2026-11-29 |
 | **DEC-016** | Course Data Model (Embedded + Integer Cents) | `[Finalized]` | Embed `modules -> lessons` inside `Course` for fast single-query reads in v1; store prices in integer cents; enforce response stripping for unpaid users. | 2026-12-01 |
+| **DEC-017** | Lern AI Agent (Chat + Agent Modes) | `[Finalized]` | Per-course chatbot "Lern" with two modes: Chat (direct GPT Q&A) and Agent (ReAct loop with tools: solve_numerical, explain_with_analogy, generate_practice_problem). Pluggable LLM provider (mock/dev + OpenAI-compatible). MongoDB ChatSession + ChatMessage models; wired into course player via button. | 2026-12-08 |
 
 ---
 

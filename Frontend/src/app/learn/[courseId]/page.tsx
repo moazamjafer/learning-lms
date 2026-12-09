@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { RoleGuard } from "@/components/RoleGuard";
+import LernChat from "@/components/LernChat";
 import { apiFetch } from "@/lib/api";
 import type { CourseDetail, LessonItem, StudentProgressSummary } from "@/lib/types";
 
@@ -15,6 +16,7 @@ export default function CoursePlayerPage() {
   const [activeLesson, setActiveLesson] = useState<LessonItem | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
 
   const flatLessons = useMemo(
     () => course?.modules.flatMap((m) => m.lessons) ?? [],
@@ -83,6 +85,12 @@ export default function CoursePlayerPage() {
           <Link href="/student" className="btn btn-secondary btn-sm">
             &larr; My Learning
           </Link>
+          <button
+            onClick={() => setChatOpen(!chatOpen)}
+            className={`btn btn-sm ${chatOpen ? "btn-accent" : "btn-secondary"}`}
+          >
+            {chatOpen ? "Hide Lern" : "Ask Lern"}
+          </button>
           <span className="badge badge-success">{completionPercent}% Completed</span>
         </div>
 
@@ -158,6 +166,12 @@ export default function CoursePlayerPage() {
                 </div>
               ))}
             </aside>
+          </div>
+        )}
+
+        {chatOpen && course && (
+          <div className="mt-3">
+            <LernChat courseId={courseId} courseTitle={course.title} />
           </div>
         )}
       </main>

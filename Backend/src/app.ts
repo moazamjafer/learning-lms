@@ -10,6 +10,7 @@ import { healthRouter } from "./routes/health.routes.js";
 import { mediaRouter } from "./routes/media.routes.js";
 import { paymentRouter } from "./routes/payment.routes.js";
 import { progressRouter } from "./routes/progress.routes.js";
+import { chatRouter } from "./routes/chat.routes.js";
 
 export function createApp() {
   const app = express();
@@ -45,6 +46,7 @@ export function createApp() {
   app.use("/api/media", mediaRouter);
   app.use("/api/payments", paymentRouter);
   app.use("/api/progress", progressRouter);
+  app.use("/api/chat", chatRouter);
 
   app.use(errorHandler);
   return app;
