@@ -25,6 +25,7 @@ chatRouter.get("/sessions", ChatController.listAllSessions);
 chatRouter.get("/sessions/:courseId", ChatController.listSessions);
 chatRouter.get("/sessions/:sessionId/messages", ChatController.getMessages);
 chatRouter.post("/sessions/:sessionId/messages", messageLimiter, ChatController.sendMessage);
+chatRouter.delete("/sessions/:sessionId", ChatController.deleteSession);
 
 // === FILE UPLOAD ENDPOINTS ===
 // Generate upload signature for a file (frontend performs the actual upload)

@@ -86,6 +86,19 @@ export class ChatController {
     }
   }
 
+  static async deleteSession(
+    req: Request<{ sessionId: string }>,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const result = await LLMService.deleteSession(req.params.sessionId, req.user!.id);
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  }
+
   static async sendMessage(
     req: Request<{ sessionId: string }>,
     res: Response,

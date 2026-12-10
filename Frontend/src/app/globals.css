@@ -714,7 +714,19 @@ tbody tr:hover { background: rgba(240, 226, 199, 0.025); }
    Lern chat surfaces
    ============================================================ */
 .lern-shell { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; align-items: start; }
-.lern-main { min-width: 0; min-height: 60vh; }
+
+/*
+ * The chat must scroll INSIDE itself, not grow the page. That requires a
+ * bounded height all the way down the chain, because a flex child with
+ * `min-height: 0` can only scroll if an ancestor has a definite height.
+ */
+.lern-main {
+  min-width: 0;
+  height: calc(100dvh - 200px);
+  min-height: 420px;
+  display: flex;
+  flex-direction: column;
+}
 
 .lern-scrim {
   position: fixed;
@@ -774,15 +786,128 @@ tbody tr:hover { background: rgba(240, 226, 199, 0.025); }
 .lern-history-item:hover { background: rgba(240, 226, 199, 0.05); border-color: var(--line); color: var(--text); }
 .lern-history-item.is-active { background: var(--ochre-soft); border-color: rgba(224, 164, 88, 0.4); color: var(--text); }
 .lern-history-item:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* Row wrapper so the delete action can sit beside the conversation button */
+.lern-history-row {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  transition: background 0.16s, border-color 0.16s;
+}
+.lern-history-row:hover { background: rgba(240, 226, 199, 0.04); border-color: var(--line); }
+.lern-history-row.is-active {
+  background: var(--ochre-soft);
+  border-color: rgba(224, 164, 88, 0.4);
+}
+.lern-history-row .lern-history-item {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+}
+.lern-history-row .lern-history-item:hover { background: transparent; }
+.lern-history-row.is-active .lern-history-item { color: var(--text); }
+
+.lern-history-delete {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s, color 0.15s, background 0.15s;
+}
+.lern-history-delete svg { width: 14px; height: 14px; fill: currentColor; }
+.lern-history-row:hover .lern-history-delete,
+.lern-history-row:focus-within .lern-history-delete { opacity: 1; }
+.lern-history-delete:hover { color: #e98f7b; background: rgba(194, 86, 63, 0.16); }
+/* Touch devices have no hover, so keep it visible there. */
+@media (hover: none) {
+  .lern-history-delete { opacity: 0.75; }
+}
 .lern-history-icon { flex: 0 0 auto; }
 .lern-history-text { display: flex; flex-direction: column; min-width: 0; }
 .lern-history-meta { font-size: 0.68rem; opacity: 0.7; }
 .lern-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 
+/* Inline delete confirmation, replacing a native confirm() dialog */
+.lern-history-confirm {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.4rem 0.5rem;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+.lern-history-confirm > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lern-history-confirm .btn { white-space: nowrap; }
+
+/* Expanded (full-screen) chat */
+.lern-expand-scrim {
+  position: fixed;
+  inset: 0;
+  background: rgba(4, 3, 2, 0.82);
+  backdrop-filter: blur(4px);
+  z-index: 69;
+  animation: fadeIn 0.16s ease both;
+}
+.lern-chat.is-expanded {
+  position: fixed;
+  inset: clamp(12px, 3vh, 40px) clamp(12px, 4vw, 80px);
+  z-index: 70;
+  height: auto;
+  max-height: none;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--ink-raised);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  box-shadow: 0 40px 90px -30px rgba(0, 0, 0, 0.92);
+  animation: modalIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.lern-chat.is-expanded .lern-transcript {
+  padding: 1.6rem clamp(1rem, 6vw, 6rem);
+}
+/* Larger type and a comfortable measure when there is room to read */
+.lern-chat.is-expanded .lern-msg { font-size: 1.02rem; line-height: 1.78; }
+.lern-chat.is-expanded .lern-h1 { font-size: 1.5rem; }
+.lern-chat.is-expanded .lern-h2 { font-size: 1.24rem; }
+.lern-chat.is-expanded .lern-h3 { font-size: 1.02rem; }
+.lern-chat.is-expanded .lern-chat-head {
+  padding: 0.8rem clamp(1rem, 6vw, 6rem);
+}
+.lern-chat.is-expanded .lern-composer {
+  padding: 0.85rem clamp(1rem, 6vw, 6rem) 1.1rem;
+}
+.lern-chat.is-expanded .lern-transcript > * { max-width: 78ch; }
+.lern-chat.is-expanded .lern-msg-user { margin-left: auto; }
+
+@media (max-width: 720px) {
+  .lern-chat.is-expanded { inset: 0; border-radius: 0; border-left: 0; border-right: 0; }
+}
+
 .lern-chat {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   height: 100%;
+  min-height: 0;
   overflow: hidden;
   background: var(--bg-card);
   border: 1px solid var(--line);
@@ -911,28 +1036,201 @@ tbody tr:hover { background: rgba(240, 226, 199, 0.025); }
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 1rem 0.95rem;
   display: flex;
   flex-direction: column;
   gap: 0.85rem;
 }
-.lern-msg { font-size: 0.9rem; line-height: 1.55; overflow-wrap: anywhere; }
+.lern-msg { font-size: 0.95rem; line-height: 1.7; overflow-wrap: anywhere; }
 .lern-msg-user {
   align-self: flex-end;
   max-width: 86%;
-  padding: 0.55rem 0.85rem;
-  border-radius: 12px 12px 3px 12px;
-  background: rgba(224, 164, 88, 0.14);
-  border: 1px solid rgba(224, 164, 88, 0.26);
+  padding: 0.6rem 0.9rem;
+  border-radius: 14px 14px 4px 14px;
+  background: rgba(224, 164, 88, 0.16);
+  border: 1px solid rgba(224, 164, 88, 0.3);
+  color: var(--text);
+  line-height: 1.6;
   white-space: pre-wrap;
 }
 .lern-msg-ai { align-self: stretch; max-width: 100%; color: var(--text); }
 .lern-msg-ai > :first-child { margin-top: 0; }
 .lern-msg-ai > :last-child { margin-bottom: 0; }
-.lern-thinking { font-size: 0.8rem; color: var(--text-dim); font-style: italic; }
-.lern-steps { margin-top: 0.45rem; font-size: 0.76rem; color: var(--text-muted); }
-.lern-steps summary { cursor: pointer; font-size: 0.72rem; opacity: 0.8; }
-.lern-steps div { margin-top: 0.25rem; }
+.lern-thinking { font-size: 0.8rem; color: var(--text-muted); font-style: italic; }
+.lern-steps { margin-top: 0.5rem; font-size: 0.78rem; color: var(--text-muted); }
+.lern-steps summary { cursor: pointer; font-size: 0.74rem; }
+.lern-steps div { margin-top: 0.3rem; }
+
+/* ---------- Rendered answer typography ---------- */
+.lern-md { color: var(--text); }
+.lern-md > :first-child { margin-top: 0; }
+.lern-md > :last-child { margin-bottom: 0; }
+
+.lern-p { margin: 0 0 0.8rem; line-height: 1.72; letter-spacing: 0.002em; }
+.lern-md > .lern-p:last-child { margin-bottom: 0; }
+
+/* Distinct heading sizes + serif display face */
+.lern-h1, .lern-h2, .lern-h3 {
+  font-family: var(--font-display), Georgia, serif;
+  color: #fff8ea;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+}
+.lern-h1 { font-size: 1.32rem; font-weight: 600; margin: 1.4rem 0 0.6rem; }
+.lern-h2 {
+  font-size: 1.13rem;
+  font-weight: 600;
+  margin: 1.3rem 0 0.55rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid var(--line-strong);
+}
+.lern-h3 {
+  font-size: 0.96rem;
+  font-weight: 600;
+  margin: 1.05rem 0 0.4rem;
+  color: var(--ochre);
+  letter-spacing: 0.01em;
+}
+.lern-md > .lern-h1:first-child,
+.lern-md > .lern-h2:first-child,
+.lern-md > .lern-h3:first-child { margin-top: 0; }
+
+/* Highlight the words that matter */
+.lern-strong {
+  font-weight: 700;
+  color: #fff6e2;
+  background: linear-gradient(transparent 62%, rgba(224, 164, 88, 0.28) 62%);
+  padding: 0 0.1em;
+  border-radius: 2px;
+}
+.lern-em { font-style: italic; color: var(--ochre); }
+
+.lern-ul, .lern-ol { margin: 0 0 0.8rem; padding-left: 1.3rem; }
+.lern-ul { list-style: none; padding-left: 1.1rem; }
+.lern-ol { list-style: decimal; }
+.lern-li { margin-bottom: 0.32rem; line-height: 1.65; padding-left: 0.15rem; }
+.lern-ul > .lern-li { position: relative; }
+.lern-ul > .lern-li::before {
+  content: "";
+  position: absolute;
+  left: -0.85rem;
+  top: 0.62em;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ochre);
+}
+.lern-li::marker { color: var(--ochre); }
+
+.lern-quote {
+  margin: 0.9rem 0;
+  padding: 0.55rem 0.9rem;
+  border-left: 3px solid var(--ochre);
+  background: rgba(224, 164, 88, 0.07);
+  border-radius: 0 8px 8px 0;
+  color: #ece5d8;
+  font-style: italic;
+}
+.lern-hr { border: 0; height: 1px; background: var(--line-strong); margin: 1.2rem 0; }
+
+.lern-link { color: var(--ochre); text-decoration: underline; text-underline-offset: 2px; }
+.lern-link:hover { color: #f0b877; }
+
+.lern-inline-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.86em;
+  padding: 0.12em 0.38em;
+  border-radius: 5px;
+  background: rgba(240, 226, 199, 0.1);
+  border: 1px solid var(--line);
+  color: #ffd9a8;
+}
+
+.lern-pre {
+  margin: 0.9rem 0;
+  padding: 0.9rem 1rem;
+  border-radius: 10px;
+  background: #0d0b09;
+  border: 1px solid var(--line-strong);
+  overflow-x: auto;
+  font-size: 0.83rem;
+  line-height: 1.6;
+}
+.lern-pre code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #e8dfd0;
+}
+
+/* Tables: readable header, tabular numbers, zebra rows */
+.lern-table-wrap {
+  margin: 1rem 0;
+  overflow-x: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+}
+.lern-table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+.lern-th {
+  text-align: left;
+  padding: 0.6rem 0.8rem;
+  background: rgba(240, 226, 199, 0.06);
+  color: var(--ochre);
+  font-family: var(--font-ui), sans-serif;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  border-bottom: 1px solid var(--line-strong);
+  white-space: nowrap;
+}
+.lern-td {
+  padding: 0.6rem 0.8rem;
+  border-bottom: 1px solid var(--line);
+  color: #efe8da;
+  vertical-align: top;
+  line-height: 1.6;
+}
+.lern-table tbody tr:last-child .lern-td { border-bottom: 0; }
+.lern-table tbody tr:nth-child(even) .lern-td { background: rgba(240, 226, 199, 0.022); }
+.lern-td strong { color: #fff6e2; }
+
+/* Math: KaTeX sizing + overflow safety */
+.lern-md .katex { font-size: 1.03em; color: #fff4e0; }
+.lern-md .katex-display {
+  margin: 1.05rem 0;
+  padding: 0.85rem 0.5rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  background: rgba(240, 226, 199, 0.04);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.lern-md .katex-display > .katex { font-size: 1.16em; }
+.lern-md .katex-error { color: #e98f7b; }
+
+/* Mermaid */
+.lern-mermaid {
+  margin: 1rem 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: rgba(240, 226, 199, 0.025);
+  overflow: hidden;
+}
+.lern-mermaid-svg {
+  padding: 1rem;
+  overflow: auto;
+  text-align: center;
+}
+.lern-mermaid-svg svg { max-width: 100%; height: auto; }
+.lern-mermaid figcaption {
+  font-size: 0.68rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  padding: 0.45rem 1rem;
+  border-top: 1px solid var(--line);
+}
+
 
 /* ============================================================
    Player layout: video beside the tutor
@@ -1620,4 +1918,26 @@ tbody tr:hover { background: rgba(240, 226, 199, 0.025); }
 .check-item.is-done { color: var(--text); }
 
 .sticky-panel { position: sticky; top: 88px; display: grid; gap: 1rem; }
+
+
+/* Expanded chat must win over container-specific height rules (e.g. .player-rail). */
+.lern-chat.is-expanded,
+.player-rail .lern-chat.is-expanded,
+.lern-main .lern-chat.is-expanded {
+  position: fixed;
+  inset: clamp(12px, 3vh, 40px) clamp(12px, 4vw, 80px);
+  height: auto;
+  max-height: none;
+  z-index: 70;
+}
+@media (max-width: 720px) {
+  .lern-chat.is-expanded,
+  .player-rail .lern-chat.is-expanded,
+  .lern-main .lern-chat.is-expanded {
+    inset: 0;
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+  }
+}
 

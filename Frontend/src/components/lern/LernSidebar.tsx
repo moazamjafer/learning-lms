@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { AccessibleCourse, RecentSession } from "@/lib/chat-client";
 
 function formatRelative(iso: string): string {
@@ -41,6 +41,7 @@ export default function LernSidebar({
   activeSessionId,
   onSelectCourse,
   onSelectSession,
+  onDeleteSession,
   onCreate,
   loading,
   open,
@@ -52,12 +53,14 @@ export default function LernSidebar({
   activeSessionId: string | null;
   onSelectCourse: (courseId: string) => void;
   onSelectSession: (session: RecentSession) => void;
+  onDeleteSession: (session: RecentSession) => void;
   onCreate: () => void;
   loading: boolean;
   open: boolean;
   onClose: () => void;
 }) {
   const groups = useGroupedSessions(recentSessions);
+  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
 
   return (
     <>
@@ -132,28 +135,73 @@ export default function LernSidebar({
                   {group.label}
                 </div>
                 <div className="grid" style={{ gap: "0.25rem" }}>
-                  {group.sessions.map((session) => (
-                    <button
-                      key={session._id}
-                      type="button"
-                      onClick={() => onSelectSession(session)}
-                      disabled={!session.courseId}
-                      className={`lern-history-item ${
-                        activeSessionId === session._id ? "is-active" : ""
-                      }`}
-                      title={session.title}
-                    >
-                      <span className="lern-history-icon">
-                        {session.mode === "agent" ? "🔧" : "💬"}
-                      </span>
-                      <span className="lern-history-text">
-                        <span className="lern-ellipsis">{session.title}</span>
-                        <span className="lern-history-meta">
-                          {formatRelative(session.updatedAt)}
-                        </span>
-                      </span>
-                    </button>
-                  ))}
+                  {group.sessions.map((session) => {
+                    const confirming = pendingDelete === session._id;
+                    return (
+                      <div
+                        key={session._id}
+                        className={`lern-history-row ${
+                          activeSessionId === session._id ? "is-active" : ""
+                        }`}
+                      >
+                        {confirming ? (
+                          <div className="lern-history-confirm">
+                            <span>Delete this chat?</span>
+                            <div className="row" style={{ gap: "0.3rem" }}>
+                              <button
+                                type="button"
+                                className="btn btn-danger btn-sm"
+                                onClick={() => {
+                                  setPendingDelete(null);
+                                  onDeleteSession(session);
+                                }}
+                              >
+                                Delete
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                onClick={() => setPendingDelete(null)}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => onSelectSession(session)}
+                              disabled={!session.courseId}
+                              className="lern-history-item"
+                              title={session.title}
+                            >
+                              <span className="lern-history-icon">
+                                {session.mode === "agent" ? "🔧" : "💬"}
+                              </span>
+                              <span className="lern-history-text">
+                                <span className="lern-ellipsis">{session.title}</span>
+                                <span className="lern-history-meta">
+                                  {formatRelative(session.updatedAt)}
+                                </span>
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPendingDelete(session._id)}
+                              className="lern-history-delete"
+                              aria-label={`Delete conversation: ${session.title}`}
+                              title="Delete conversation"
+                            >
+                              <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M9 3h6l1 2h4v2H4V5h4l1-2zm-3 6h12l-1 12H7L6 9zm3 2v8h2v-8H9zm4 0v8h2v-8h-2z" />
+                              </svg>
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             ))

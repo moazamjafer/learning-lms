@@ -26,6 +26,8 @@ import {
 
 export interface LernChatHandle {
   createSession: () => Promise<void>;
+  /** Reloads sessions + messages, e.g. after a conversation was deleted elsewhere. */
+  refresh: () => Promise<void>;
 }
 
 interface LernChatProps {
@@ -50,6 +52,7 @@ const LernChat = forwardRef<LernChatHandle, LernChatProps>(function LernChat(
   const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
+  const [expanded, setExpanded] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const activeSessionIdRef = useRef<string | null>(activeSessionId);
@@ -74,6 +77,24 @@ const LernChat = forwardRef<LernChatHandle, LernChatProps>(function LernChat(
     setActiveSessionId(id);
     onSessionChangeRef.current?.(id);
   }, []);
+
+  // Expanded mode: Escape closes it, and the page behind must not scroll.
+  useEffect(() => {
+    if (!expanded) return;
+
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setExpanded(false);
+    };
+    window.addEventListener("keydown", onKey);
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [expanded]);
 
   const loadSessions = useCallback(async () => {
     try {
@@ -148,7 +169,10 @@ const LernChat = forwardRef<LernChatHandle, LernChatProps>(function LernChat(
     }
   }, [courseId, mode, selectSession]);
 
-  useImperativeHandle(ref, () => ({ createSession }), [createSession]);
+  useImperativeHandle(ref, () => ({ createSession, refresh: loadSessions }), [
+    createSession,
+    loadSessions,
+  ]);
 
   const sendMessage = async (event: FormEvent) => {
     event.preventDefault();
@@ -273,48 +297,76 @@ const LernChat = forwardRef<LernChatHandle, LernChatProps>(function LernChat(
   };
 
   return (
-    <section
-      className="lern-chat"
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        height: "100%",
-        minHeight: compact ? 420 : "70vh",
-        overflow: "hidden",
-        background: "var(--bg-card)",
-        borderRadius: 16,
-        border: "1px solid var(--border)",
-      }}
-    >
-      <header className="lern-chat-head">
-        <div className="lern-chat-title">
-          <strong>Lern</strong>
-          <span className="lern-ellipsis">{courseTitle}</span>
-        </div>
-        <div className="lern-chat-actions">
-          <div className="lern-segmented" role="group" aria-label="Mode">
-            {(["chat", "agent"] as ChatMode[]).map((option) => (
-              <button
-                key={option}
-                type="button"
-                onClick={() => setMode(option)}
-                className={mode === option ? "is-active" : ""}
-              >
-                {option === "chat" ? "Chat" : "Agent"}
-              </button>
-            ))}
+    <>
+      {expanded && (
+        <div
+          className="lern-expand-scrim"
+          onClick={() => setExpanded(false)}
+          aria-hidden="true"
+        />
+      )}
+      <section
+        className={`lern-chat ${expanded ? "is-expanded" : ""}`}
+        style={
+          expanded
+            ? undefined
+            : {
+                display: "flex",
+                flexDirection: "column",
+                height: "100%",
+                minHeight: compact ? 420 : "70vh",
+                overflow: "hidden",
+                background: "var(--bg-card)",
+                borderRadius: 16,
+                border: "1px solid var(--border)",
+              }
+        }
+      >
+        <header className="lern-chat-head">
+          <div className="lern-chat-title">
+            <strong>Lern</strong>
+            <span className="lern-ellipsis">{courseTitle}</span>
           </div>
-          <button
-            type="button"
-            className="lern-icon-btn"
-            onClick={createSession}
-            title="New chat"
-            aria-label="New chat"
-          >
-            +
-          </button>
-        </div>
-      </header>
+          <div className="lern-chat-actions">
+            <div className="lern-segmented" role="group" aria-label="Mode">
+              {(["chat", "agent"] as ChatMode[]).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  onClick={() => setMode(option)}
+                  className={mode === option ? "is-active" : ""}
+                >
+                  {option === "chat" ? "Chat" : "Agent"}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="lern-icon-btn"
+              onClick={createSession}
+              title="New chat"
+              aria-label="New chat"
+            >
+              +
+            </button>
+            <button
+              type="button"
+              className="lern-icon-btn"
+              onClick={() => setExpanded((prev) => !prev)}
+              title={expanded ? "Exit full screen" : "Expand chat"}
+              aria-label={expanded ? "Exit full screen" : "Expand chat"}
+              aria-pressed={expanded}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                {expanded ? (
+                  <path d="M9 4H4v5h2V6h3V4zm6 0v2h3v3h2V4h-5zM4 15v5h5v-2H6v-3H4zm14 0v3h-3v2h5v-5h-2z" />
+                ) : (
+                  <path d="M4 4h7v2H6v5H4V4zm9 0h7v7h-2V6h-5V4zM4 13h2v5h5v2H4v-7zm14 0h2v7h-7v-2h5v-5z" />
+                )}
+              </svg>
+            </button>
+          </div>
+        </header>
 
       {showSessionBar && (
         <LernSessionBar
@@ -385,7 +437,8 @@ const LernChat = forwardRef<LernChatHandle, LernChatProps>(function LernChat(
           {sending ? "…" : "↑"}
         </button>
       </form>
-    </section>
+      </section>
+    </>
   );
 });
 

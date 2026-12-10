@@ -71,6 +71,23 @@ function LernWorkspace() {
     setDrawerOpen(false);
   };
 
+  const handleDeleteSession = async (session: RecentSession) => {
+    setError("");
+    try {
+      // The sidebar already asked for confirmation inline. Using window.confirm
+      // here fails silently in embedded webviews, which was why delete appeared
+      // to do nothing.
+      await apiFetch(`/chat/sessions/${session._id}`, { method: "DELETE" });
+      if (activeSessionId === session._id) setActiveSessionId(null);
+      await loadRecent();
+      // Resync the chat's own session list so the deleted entry cannot be
+      // re-selected from stale state.
+      await chatRef.current?.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete conversation");
+    }
+  };
+
   const activeCourse = courses.find((course) => course._id === activeCourseId) ?? null;
 
   return (
@@ -116,6 +133,7 @@ function LernWorkspace() {
               activeSessionId={activeSessionId}
               onSelectCourse={handleSelectCourse}
               onSelectSession={handleSelectSession}
+              onDeleteSession={handleDeleteSession}
               onCreate={handleCreate}
               loading={loading}
               open={drawerOpen}

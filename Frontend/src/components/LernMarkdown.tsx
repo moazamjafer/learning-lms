@@ -3,6 +3,9 @@
 import { useEffect, useId, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import rehypeKatex from "rehype-katex";
+import "katex/dist/katex.min.css";
 
 let mermaidConfigured = false;
 
@@ -11,16 +14,27 @@ async function renderMermaid(id: string, code: string): Promise<string> {
   if (!mermaidConfigured) {
     mermaid.initialize({
       startOnLoad: false,
-      theme: "dark",
+      theme: "base",
       securityLevel: "strict",
-      fontFamily: "Inter, system-ui, sans-serif",
+      fontFamily: "'Bricolage Grotesque', system-ui, sans-serif",
+      fontSize: 15,
       themeVariables: {
-        primaryColor: "#6366f1",
-        primaryTextColor: "#fff",
-        primaryBorderColor: "#6366f1",
-        lineColor: "#94a3b8",
-        secondaryColor: "#10b981",
-        tertiaryColor: "#38bdf8",
+        // Ink & ochre to match the app, not the default purple.
+        background: "#14110e",
+        primaryColor: "#241d15",
+        primaryTextColor: "#f4efe4",
+        primaryBorderColor: "#e0a458",
+        secondaryColor: "#1b2422",
+        tertiaryColor: "#1a1713",
+        lineColor: "#9d9484",
+        textColor: "#f4efe4",
+        mainBkg: "#1a1611",
+        nodeBorder: "#e0a458",
+        clusterBkg: "#191512",
+        clusterBorder: "#3a3229",
+        titleColor: "#f4efe4",
+        edgeLabelBackground: "#14110e",
+        fontFamily: "'Bricolage Grotesque', system-ui, sans-serif",
       },
     });
     mermaidConfigured = true;
@@ -57,144 +71,122 @@ function MermaidDiagram({ code }: { code: string }) {
 
   if (failed) {
     return (
-      <pre style={{ margin: "1rem 0", padding: "1rem", overflowX: "auto", borderRadius: 12, background: "var(--bg-card)", border: "1px solid var(--border)" }}>
+      <pre className="lern-pre">
         <code>{code}</code>
       </pre>
     );
   }
 
   return (
-    <div
-      style={{
-        margin: "1rem 0",
-        padding: "1rem",
-        border: "1px solid var(--border)",
-        borderRadius: 12,
-        background: "var(--bg-card)",
-        overflow: "auto",
-        textAlign: "center",
-      }}
-    >
-      <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginBottom: "0.5rem" }}>
-        🧠 Diagram
+    <figure className="lern-mermaid">
+      <div className="lern-mermaid-svg">
+        {svg ? (
+          <div dangerouslySetInnerHTML={{ __html: svg }} />
+        ) : (
+          <div className="muted" style={{ minHeight: 120, display: "grid", placeItems: "center" }}>
+            Rendering diagram…
+          </div>
+        )}
       </div>
-      {svg ? (
-        <div dangerouslySetInnerHTML={{ __html: svg }} />
-      ) : (
-        <div className="muted" style={{ minHeight: 120 }}>
-          Rendering diagram…
-        </div>
-      )}
-    </div>
+      <figcaption>Diagram</figcaption>
+    </figure>
   );
 }
 
 const components: Components = {
+  h1({ children }) {
+    return <h3 className="lern-h1">{children}</h3>;
+  },
+  h2({ children }) {
+    return <h3 className="lern-h2">{children}</h3>;
+  },
+  h3({ children }) {
+    return <h4 className="lern-h3">{children}</h4>;
+  },
+  h4({ children }) {
+    return <h5 className="lern-h3">{children}</h5>;
+  },
+  p({ children }) {
+    return <p className="lern-p">{children}</p>;
+  },
+  ul({ children }) {
+    return <ul className="lern-ul">{children}</ul>;
+  },
+  ol({ children }) {
+    return <ol className="lern-ol">{children}</ol>;
+  },
+  li({ children }) {
+    return <li className="lern-li">{children}</li>;
+  },
+  strong({ children }) {
+    return <strong className="lern-strong">{children}</strong>;
+  },
+  em({ children }) {
+    return <em className="lern-em">{children}</em>;
+  },
+  blockquote({ children }) {
+    return <blockquote className="lern-quote">{children}</blockquote>;
+  },
+  hr() {
+    return <hr className="lern-hr" />;
+  },
   code({ className, children }) {
     const language = /language-(\w+)/.exec(className ?? "")?.[1];
     if (language === "mermaid") {
       return <MermaidDiagram code={String(children).replace(/\n$/, "")} />;
     }
-
     const isInline = !className && !String(children).includes("\n");
-    if (isInline) {
-      return (
-        <code
-          style={{
-            padding: "0.12rem 0.35rem",
-            borderRadius: 6,
-            background: "rgba(148, 163, 184, 0.18)",
-            fontSize: "0.86em",
-          }}
-        >
-          {children}
-        </code>
-      );
-    }
-
+    if (isInline) return <code className="lern-inline-code">{children}</code>;
     return <code className={className}>{children}</code>;
   },
   pre({ children }) {
-    return (
-      <pre
-        style={{
-          margin: "1rem 0",
-          padding: "0.9rem",
-          borderRadius: 10,
-          background: "var(--bg-card)",
-          border: "1px solid var(--border)",
-          overflowX: "auto",
-          fontSize: "0.85rem",
-        }}
-      >
-        {children}
-      </pre>
-    );
+    return <pre className="lern-pre">{children}</pre>;
   },
   table({ children }) {
     return (
-      <div style={{ overflowX: "auto", margin: "1rem 0" }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}>
-          {children}
-        </table>
+      <div className="lern-table-wrap">
+        <table className="lern-table">{children}</table>
       </div>
     );
   },
-  th({ node: _node, children, ...props }) {
-    return (
-      <th
-        {...props}
-        style={{
-          border: "1px solid var(--border)",
-          padding: "0.5rem 0.75rem",
-          background: "var(--bg-elevated)",
-          color: "var(--cyan)",
-          fontWeight: 600,
-          textAlign: "left",
-          ...props.style,
-        }}
-      >
-        {children}
-      </th>
-    );
+  th({ children }) {
+    return <th className="lern-th">{children}</th>;
   },
-  td({ node: _node, children, ...props }) {
-    return (
-      <td
-        {...props}
-        style={{
-          border: "1px solid var(--border)",
-          padding: "0.5rem 0.75rem",
-          color: "var(--text)",
-          ...props.style,
-        }}
-      >
-        {children}
-      </td>
-    );
-  },
-  thead({ children }) {
-    return <thead>{children}</thead>;
-  },
-  tbody({ children }) {
-    return <tbody>{children}</tbody>;
-  },
-  tr({ children }) {
-    return <tr>{children}</tr>;
+  td({ children }) {
+    return <td className="lern-td">{children}</td>;
   },
   a({ children, href }) {
     return (
-      <a href={href} target="_blank" rel="noopener noreferrer" style={{ color: "var(--cyan)" }}>
+      <a href={href} target="_blank" rel="noopener noreferrer" className="lern-link">
         {children}
       </a>
     );
   },
 };
 
+/**
+ * Models frequently emit display math on a single line: $$a = b$$.
+ * remark-math only treats `$$` as FLOW math when the fences are on their own
+ * lines, so single-line display math silently downgrades to inline. Normalise
+ * it to block form before parsing.
+ */
+function normalizeMath(input: string): string {
+  return input.replace(
+    /(^|\n)[ \t]*\$\$[ \t]*([^\n$]+?)[ \t]*\$\$[ \t]*(?=\n|$)/g,
+    (_match, lead: string, body: string) => `${lead}\n$$\n${body}\n$$\n`,
+  );
+}
+
 export default function LernMarkdown({ content }: { content: string }) {
   return (
-    <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
-      {content}
-    </ReactMarkdown>
+    <div className="lern-md">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm, remarkMath]}
+        rehypePlugins={[[rehypeKatex, { strict: false, throwOnError: false }]]}
+        components={components}
+      >
+        {normalizeMath(content)}
+      </ReactMarkdown>
+    </div>
   );
 }

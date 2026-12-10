@@ -62,11 +62,7 @@ export class OpenAILLMProvider implements LLMProvider {
     });
   }
 
-  private async post(body: unknown): Promise<Record<string, unknown>> {
-    if (!this.apiKey) {
-      throw new Error("LLM_API_KEY is not configured");
-    }
-
+  private async postOnce(body: unknown): Promise<Record<string, unknown>> {
     const res = await fetch(`${this.baseUrl}/chat/completions`, {
       method: "POST",
       headers: this.headers(),
@@ -74,12 +70,44 @@ export class OpenAILLMProvider implements LLMProvider {
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
 
-    if (!res.ok) {
-      const text = await res.text().catch(() => "");
-      throw new Error(`LLM API error (${res.status}): ${text.slice(0, 500)}`);
+    if (res.ok) {
+      return (await res.json()) as Record<string, unknown>;
     }
 
-    return (await res.json()) as Record<string, unknown>;
+    const text = await res.text().catch(() => "");
+    const error = new Error(`LLM API error (${res.status}): ${text.slice(0, 500)}`);
+    (error as Error & { retryable?: boolean }).retryable =
+      res.status === 429 || res.status === 500 || res.status === 502 || res.status === 503;
+
+    throw error;
+  }
+
+  /**
+   * POSTs with a short bounded retry. Providers return 429/503 for transient
+   * capacity ("high demand"), which should not be shown to a learner as a
+   * hard failure when one more attempt usually succeeds.
+   */
+  private async post(body: unknown): Promise<Record<string, unknown>> {
+    if (!this.apiKey) {
+      throw new Error("LLM_API_KEY is not configured");
+    }
+
+    const attempts = 3;
+    let lastError: unknown;
+
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      try {
+        return await this.postOnce(body);
+      } catch (err) {
+        lastError = err;
+        const retryable = Boolean((err as { retryable?: boolean }).retryable);
+        if (!retryable || attempt === attempts) break;
+        // 400ms, then 900ms — brief enough to stay inside the request budget.
+        await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
+      }
+    }
+
+    throw lastError;
   }
 
   async chat(messages: LLMMessage[]): Promise<{ content: string }> {
