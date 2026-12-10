@@ -25,11 +25,25 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
+  // Evaluated at build time. A production build without NEXT_PUBLIC_API_URL
+  // cannot reach any backend, so say so on screen instead of failing silently.
+  const apiUrl = process.env.NEXT_PUBLIC_API_URL;
+  const apiMisconfigured =
+    process.env.NODE_ENV === "production" && (!apiUrl || apiUrl.includes("localhost"));
+
   return (
     <html lang="en" className={`${display.variable} ${ui.variable}`}>
       <body>
         <AuthProvider>
           <Navbar />
+          {apiMisconfigured && (
+            <div className="config-warning" role="alert">
+              <strong>API not configured.</strong> This deployment was built without{" "}
+              <code>NEXT_PUBLIC_API_URL</code>, so the app cannot reach the backend.
+              Set it to your API URL (<code>https://your-api.vercel.app/api</code>) and
+              redeploy.
+            </div>
+          )}
           {children}
         </AuthProvider>
       </body>

@@ -1941,3 +1941,26 @@ tbody tr:hover { background: rgba(240, 226, 199, 0.025); }
   }
 }
 
+
+/* Deployment misconfiguration banner (build-time check) */
+.config-warning {
+  max-width: 1180px;
+  margin: 1rem auto 0;
+  padding: 0.85rem 1.1rem;
+  border: 1px solid rgba(194, 86, 63, 0.45);
+  border-left: 3px solid var(--clay);
+  border-radius: 10px;
+  background: rgba(194, 86, 63, 0.12);
+  color: #f0b6a8;
+  font-size: 0.86rem;
+  line-height: 1.6;
+}
+.config-warning code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85em;
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.35);
+  color: #ffd9a8;
+}
+

@@ -1,6 +1,29 @@
-export const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:5000/api"
-).replace(/\/+$/, "");
+/**
+ * Base URL for the API.
+ *
+ * NEXT_PUBLIC_* values are inlined at BUILD time. If this is missing in a
+ * production build the app silently falls back to localhost, which in a browser
+ * means every request goes to the user's own machine — the classic "frontend is
+ * deployed but the backend is not wired up" symptom. Detect it loudly instead.
+ */
+const configuredApiUrl = process.env.NEXT_PUBLIC_API_URL;
+
+export const API_URL = (configuredApiUrl ?? "http://localhost:5000/api").replace(
+  /\/+$/,
+  "",
+);
+
+/** False when a production build was shipped without NEXT_PUBLIC_API_URL. */
+export const API_URL_CONFIGURED =
+  Boolean(configuredApiUrl) && !configuredApiUrl?.includes("localhost");
+
+if (typeof window !== "undefined" && !API_URL_CONFIGURED && process.env.NODE_ENV === "production") {
+  console.error(
+    "[api] NEXT_PUBLIC_API_URL is not set for this deployment. The app will call " +
+      `${API_URL}, which is unreachable from a browser. Set NEXT_PUBLIC_API_URL to ` +
+      "your backend URL (for example https://your-api.vercel.app/api) and redeploy the frontend.",
+  );
+}
 
 const TOKEN_KEY = "lms_token";
 

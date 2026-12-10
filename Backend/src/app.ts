@@ -25,6 +25,12 @@ export function createApp() {
         if (!origin || allowedOrigins.has(origin)) {
           return callback(null, true);
         }
+        // Surfaced in Vercel logs; without this a CORS block is invisible
+        // server-side and looks like "the API is down".
+        console.warn(
+          `[cors] blocked origin "${origin}". Allowed: ${[...allowedOrigins].join(", ") || "(none)"}. ` +
+            "Set FRONTEND_URL on the backend project to your deployed frontend origin.",
+        );
         return callback(null, false);
       },
       credentials: true,
