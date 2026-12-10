@@ -2,12 +2,8 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "npm run build",
   "installCommand": "npm install",
-  "nodeVersion": "22",
   "functions": {
-    "api/index.js": {
-      "maxDuration": 60
-    },
-    "api/[...path].js": {
+    "api/*.js": {
       "maxDuration": 60
     }
   }
