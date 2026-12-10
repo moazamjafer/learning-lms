@@ -82,6 +82,12 @@ export class LedgerService {
     if (!entry) {
       throw new AppError(404, "Ledger entry not found");
     }
+    if (entry.type !== "earning") {
+      throw new AppError(400, "Only earning entries can be marked as paid");
+    }
+    if (entry.payoutStatus === "paid") {
+      return entry;
+    }
     entry.payoutStatus = "paid";
     entry.paidAt = new Date();
     await entry.save();

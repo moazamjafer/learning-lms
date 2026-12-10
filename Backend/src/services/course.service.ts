@@ -39,13 +39,28 @@ function assertValidObjectId(id: string, label = "course"): void {
   }
 }
 
+function normalizePriceCents(
+  value: number | null | undefined,
+  label: string,
+): number | null {
+  if (value === undefined || value === null) return null;
+  if (!Number.isFinite(value) || value < 0) {
+    throw new AppError(400, `${label} must be a non-negative amount in cents`);
+  }
+  return Math.round(value);
+}
+
 function assertCourseOwnership(course: ICourse, teacherId: string): void {
   if (course.teacherId.toString() !== teacherId) {
     throw new AppError(403, "Forbidden: you do not own this course");
   }
 }
 
-function sanitizeCourseForViewer(course: ICourse, hasFullAccess: boolean) {
+function sanitizeCourseForViewer(
+  course: ICourse,
+  hasFullAccess: boolean,
+  includePrivate: boolean,
+) {
   const plain = course.toObject();
   return {
     ...plain,
@@ -61,7 +76,11 @@ function sanitizeCourseForViewer(course: ICourse, hasFullAccess: boolean) {
           isFreePreview: lesson.isFreePreview,
           order: lesson.order,
           isLocked: !unlocked,
-          videoUrl: unlocked ? lesson.videoUrl : undefined,
+          // NEVER ship a playable URL from the course payload — it would be a
+          // permanent, shareable public link. Clients request a short-lived
+          // signed URL from /api/playback instead.
+          hasVideo: Boolean(lesson.videoPublicId || lesson.videoUrl),
+          ...(includePrivate ? { videoPublicId: lesson.videoPublicId } : {}),
         };
       }),
     })),
@@ -99,8 +118,8 @@ export class CourseService {
       throw new AppError(404, "Course not found");
     }
 
-    const teacherObjId = (course.teacherId as unknown as { _id: mongoose.Types.ObjectId })._id;
-    const isOwner = Boolean(viewer && teacherObjId.toString() === viewer.id);
+    const teacher = course.teacherId as unknown as { _id: mongoose.Types.ObjectId } | null;
+    const isOwner = Boolean(viewer && teacher && teacher._id.toString() === viewer.id);
     const isAdmin = Boolean(viewer && viewer.roles.includes("admin"));
     const isEnrolled = viewer
       ? Boolean(
@@ -120,7 +139,7 @@ export class CourseService {
       throw new AppError(403, "This course is archived and no longer accepting new students");
     }
 
-    return sanitizeCourseForViewer(course, hasFullAccess);
+    return sanitizeCourseForViewer(course, hasFullAccess, isOwner || isAdmin);
   }
 
   static async listTeacherCourses(teacherId: string) {
@@ -135,8 +154,14 @@ export class CourseService {
       thumbnailUrl: dto.thumbnailUrl,
       status: "draft",
       pricing: {
-        oneTimePriceCents: dto.pricing?.oneTimePriceCents ?? null,
-        monthlyPriceCents: dto.pricing?.monthlyPriceCents ?? null,
+        oneTimePriceCents: normalizePriceCents(
+          dto.pricing?.oneTimePriceCents,
+          "oneTimePriceCents",
+        ),
+        monthlyPriceCents: normalizePriceCents(
+          dto.pricing?.monthlyPriceCents,
+          "monthlyPriceCents",
+        ),
         currency: "usd",
       },
       modules: dto.modules ?? [],
@@ -157,10 +182,16 @@ export class CourseService {
     if (dto.modules !== undefined) course.modules = dto.modules as ICourse["modules"];
     if (dto.pricing) {
       if (dto.pricing.oneTimePriceCents !== undefined) {
-        course.pricing.oneTimePriceCents = dto.pricing.oneTimePriceCents;
+        course.pricing.oneTimePriceCents = normalizePriceCents(
+          dto.pricing.oneTimePriceCents,
+          "oneTimePriceCents",
+        );
       }
       if (dto.pricing.monthlyPriceCents !== undefined) {
-        course.pricing.monthlyPriceCents = dto.pricing.monthlyPriceCents;
+        course.pricing.monthlyPriceCents = normalizePriceCents(
+          dto.pricing.monthlyPriceCents,
+          "monthlyPriceCents",
+        );
       }
     }
 
@@ -186,14 +217,24 @@ export class CourseService {
     }
 
     if (nextStatus === "published") {
-      const totalLessons = course.modules.reduce((sum, m) => sum + m.lessons.length, 0);
+      const allLessons = course.modules.flatMap((m) => m.lessons);
       const hasPrice =
         (course.pricing.oneTimePriceCents ?? 0) > 0 ||
         (course.pricing.monthlyPriceCents ?? 0) > 0;
-      if (totalLessons === 0 || !hasPrice) {
+
+      if (allLessons.length === 0) {
+        throw new AppError(400, "Add at least one lesson before publishing");
+      }
+      if (!allLessons.some((lesson) => lesson.videoPublicId || lesson.videoUrl)) {
         throw new AppError(
           400,
-          "Course needs at least 1 lesson and a positive one-time or monthly price before publishing",
+          "Upload a video for at least one lesson before publishing",
+        );
+      }
+      if (!hasPrice) {
+        throw new AppError(
+          400,
+          "Set a one-time or monthly price before publishing",
         );
       }
     }

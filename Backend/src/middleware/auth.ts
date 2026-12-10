@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
-import jwt from "jsonwebtoken";
-import { env } from "../config/env.js";
+import jwt, { type JwtPayload } from "jsonwebtoken";
+import { getJwtSecret } from "../config/env.js";
 import { AppError } from "./errorHandler.js";
 import { User, type UserRole } from "../models/user.model.js";
 
@@ -24,8 +24,31 @@ function verifyBearerToken(req: Request): TokenPayload | null {
     return null;
   }
 
-  const token = authHeader.split(" ")[1];
-  return jwt.verify(token, env.jwtSecret || "dev_secret_fallback") as TokenPayload;
+  const token = authHeader.slice("Bearer ".length).trim();
+  if (!token) {
+    return null;
+  }
+
+  const decoded = jwt.verify(token, getJwtSecret()) as JwtPayload & {
+    id?: unknown;
+    email?: unknown;
+    roles?: unknown;
+  };
+  if (typeof decoded.id !== "string") {
+    return null;
+  }
+
+  const roles = Array.isArray(decoded.roles)
+    ? decoded.roles.filter((role): role is UserRole =>
+        role === "student" || role === "teacher" || role === "admin",
+      )
+    : [];
+
+  return {
+    id: decoded.id,
+    email: typeof decoded.email === "string" ? decoded.email : "",
+    roles,
+  };
 }
 
 export function requireAuth(req: Request, _res: Response, next: NextFunction): void {

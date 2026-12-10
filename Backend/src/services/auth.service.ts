@@ -1,8 +1,13 @@
 import bcrypt from "bcryptjs";
-import jwt from "jsonwebtoken";
-import { env } from "../config/env.js";
+import jwt, { type SignOptions } from "jsonwebtoken";
+import { env, getJwtSecret } from "../config/env.js";
 import { AppError } from "../middleware/errorHandler.js";
-import { User, type IUser, type UserRole } from "../models/user.model.js";
+import {
+  User,
+  type ITeacherProfile,
+  type IUser,
+  type UserRole,
+} from "../models/user.model.js";
 
 export interface RegisterDTO {
   name: string;
@@ -35,43 +40,70 @@ export class AuthService {
       email: user.email,
       roles: user.roles,
     };
-    return jwt.sign(payload, env.jwtSecret || "dev_secret_fallback", {
-      expiresIn: "7d",
+    return jwt.sign(payload, getJwtSecret(), {
+      expiresIn: env.jwtExpiresIn as SignOptions["expiresIn"],
     });
   }
 
+  private static validateRegistration(dto: RegisterDTO): void {
+    const name = dto.name.trim();
+    const email = dto.email.trim().toLowerCase();
+    if (name.length < 2 || name.length > 80) {
+      throw new AppError(400, "Name must be between 2 and 80 characters");
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new AppError(400, "A valid email address is required");
+    }
+    if (dto.password.length < 8 || dto.password.length > 128) {
+      throw new AppError(400, "Password must be between 8 and 128 characters");
+    }
+  }
+
   static async register(dto: RegisterDTO): Promise<AuthResponse> {
-    const existing = await User.findOne({ email: dto.email.toLowerCase() });
+    this.validateRegistration(dto);
+
+    const email = dto.email.trim().toLowerCase();
+    const existing = await User.findOne({ email });
     if (existing) {
       throw new AppError(400, "User with this email already exists");
     }
 
-    const saltRounds = 10;
-    const passwordHash = await bcrypt.hash(dto.password, saltRounds);
+    const passwordHash = await bcrypt.hash(dto.password, 10);
 
     const roles: UserRole[] = ["student"];
-    let teacherProfile = { status: "none" as const };
+    let teacherProfile: ITeacherProfile = { status: "none" };
 
     if (dto.role === "teacher") {
       roles.push("teacher");
       teacherProfile = {
         status: "pending",
-        bio: dto.bio || "",
+        bio: dto.bio?.trim() || undefined,
         appliedAt: new Date(),
-      } as any;
+      };
     }
 
-    const user = await User.create({
-      name: dto.name,
-      email: dto.email,
-      passwordHash,
-      roles,
-      teacherProfile,
-    });
+    try {
+      const user = await User.create({
+        name: dto.name.trim(),
+        email,
+        passwordHash,
+        roles,
+        teacherProfile,
+      });
 
-    const token = this.generateToken(user);
+      return this.toAuthResponse(user);
+    } catch (err) {
+      // Unique index race: two concurrent registrations for the same email.
+      if (typeof err === "object" && err !== null && (err as { code?: number }).code === 11000) {
+        throw new AppError(400, "User with this email already exists");
+      }
+      throw err;
+    }
+  }
+
+  private static toAuthResponse(user: IUser): AuthResponse {
     return {
-      token,
+      token: this.generateToken(user),
       user: {
         id: user._id.toString(),
         name: user.name,
@@ -83,7 +115,8 @@ export class AuthService {
   }
 
   static async login(dto: LoginDTO): Promise<AuthResponse> {
-    const user = await User.findOne({ email: dto.email.toLowerCase() });
+    const email = dto.email.trim().toLowerCase();
+    const user = await User.findOne({ email });
     if (!user) {
       throw new AppError(401, "Invalid email or password");
     }
@@ -93,17 +126,7 @@ export class AuthService {
       throw new AppError(401, "Invalid email or password");
     }
 
-    const token = this.generateToken(user);
-    return {
-      token,
-      user: {
-        id: user._id.toString(),
-        name: user.name,
-        email: user.email,
-        roles: user.roles,
-        teacherStatus: user.teacherProfile.status,
-      },
-    };
+    return this.toAuthResponse(user);
   }
 
   static async getMe(userId: string) {
@@ -126,21 +149,11 @@ export class AuthService {
     user.roles.push("teacher");
     user.teacherProfile = {
       status: "pending",
-      bio: bio ?? "",
+      bio: bio?.trim() || undefined,
       appliedAt: new Date(),
     };
     await user.save();
 
-    const token = this.generateToken(user);
-    return {
-      token,
-      user: {
-        id: user._id.toString(),
-        name: user.name,
-        email: user.email,
-        roles: user.roles,
-        teacherStatus: user.teacherProfile.status,
-      },
-    };
+    return this.toAuthResponse(user);
   }
 }

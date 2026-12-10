@@ -1,540 +1,392 @@
-﻿"use client";
+"use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { apiFetch } from "@/lib/api";
-import LernMarkdown from "@/components/LernMarkdown";
+import LernTranscript from "@/components/lern/LernTranscript";
+import LernSessionBar from "@/components/lern/LernSessionBar";
+import {
+  MAX_FILE_BYTES,
+  formatBytes,
+  readTextFile,
+  uploadToCloudinary,
+  type ChatMessage,
+  type ChatMode,
+  type ChatSession,
+  type StoredFile,
+  type UploadSignature,
+} from "@/lib/chat-client";
 
-type Mode = "chat" | "agent";
-
-interface ChatMessage {
-  _id: string;
-  role: "user" | "assistant" | "system";
-  content: string;
-  mode?: Mode;
-  toolSteps?: unknown[];
-  createdAt: string;
+export interface LernChatHandle {
+  createSession: () => Promise<void>;
 }
 
-interface ChatSession {
-  _id: string;
+interface LernChatProps {
   courseId: string;
-  userId: string;
-  title: string;
-  mode: Mode;
-  createdAt: string;
-  updatedAt: string;
+  courseTitle: string;
+  sessionId?: string | null;
+  onSessionChange?: (id: string | null) => void;
+  showSessionBar?: boolean;
+  compact?: boolean;
 }
 
-const stepIcon: Record<string, string> = {
-  reasoning: "💭",
-  tool_call: "🔧",
-  tool_result: "📤",
-};
-
-export default function LernChat({ courseId, courseTitle }: { courseId: string; courseTitle: string }) {
-  const [mode, setMode] = useState<Mode>("chat");
+const LernChat = forwardRef<LernChatHandle, LernChatProps>(function LernChat(
+  { courseId, courseTitle, sessionId, onSessionChange, showSessionBar = false, compact = false },
+  ref,
+) {
+  const [mode, setMode] = useState<ChatMode>("chat");
   const [sessions, setSessions] = useState<ChatSession[]>([]);
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(sessionId ?? null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [files, setFiles] = useState<StoredFile[]>([]);
   const [input, setInput] = useState("");
-  const \[sending, setSending\] = useState\(false\);\\n  const \[error, setError\] = useState\(""\);\\n  const \[selectedFiles, setSelectedFiles\] = useState<File[]>(\[\]);\\n  const \[uploadedFileRefs, setUploadedFileRefs\] = useState<\{ id: string; name: string; size: number; url: string \}[]>(\[\]);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const [sending, setSending] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState("");
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const activeSessionIdRef = useRef<string | null>(activeSessionId);
+  const requestedSessionIdRef = useRef<string | null>(sessionId ?? null);
+  const onSessionChangeRef = useRef(onSessionChange);
+
+  useEffect(() => {
+    activeSessionIdRef.current = activeSessionId;
+  }, [activeSessionId]);
+
+  useEffect(() => {
+    onSessionChangeRef.current = onSessionChange;
+  }, [onSessionChange]);
+
+  useEffect(() => {
+    if (sessionId === undefined) return;
+    requestedSessionIdRef.current = sessionId;
+    setActiveSessionId(sessionId);
+  }, [sessionId]);
+
+  const selectSession = useCallback((id: string | null) => {
+    setActiveSessionId(id);
+    onSessionChangeRef.current?.(id);
+  }, []);
 
   const loadSessions = useCallback(async () => {
     try {
       const res = await apiFetch<{ sessions: ChatSession[] }>(`/chat/sessions/${courseId}`);
       setSessions(res.sessions);
-      if (res.sessions.length > 0 && !activeSessionId) {
-        setActiveSessionId(res.sessions[0]._id);
-      }
+
+      const exists = (id: string | null) => Boolean(id) && res.sessions.some((s) => s._id === id);
+      const requested = requestedSessionIdRef.current;
+      const current = activeSessionIdRef.current;
+
+      let next: string | null;
+      if (exists(requested)) next = requested;
+      else if (exists(current)) next = current;
+      else next = res.sessions[0]?._id ?? null;
+
+      setActiveSessionId(next);
+      if (next !== requested) onSessionChangeRef.current?.(next);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load sessions");
+      setError(err instanceof Error ? err.message : "Failed to load chats");
     }
-  }, [courseId, activeSessionId]);
+  }, [courseId]);
 
   useEffect(() => {
     void loadSessions();
   }, [loadSessions]);
 
   useEffect(() => {
+    const active = sessions.find((session) => session._id === activeSessionId);
+    if (active) setMode(active.mode);
+  }, [activeSessionId, sessions]);
+
+  useEffect(() => {
     if (!activeSessionId) {
       setMessages([]);
+      setFiles([]);
       return;
     }
-    (async () => {
+
+    let cancelled = false;
+    void (async () => {
       try {
-        const res = await apiFetch<{ messages: ChatMessage[] }>(`/chat/sessions/${activeSessionId}/messages`);
-        setMessages(res.messages);
+        const [messageRes, fileRes] = await Promise.all([
+          apiFetch<{ messages: ChatMessage[] }>(`/chat/sessions/${activeSessionId}/messages`),
+          apiFetch<{ files: StoredFile[] }>(`/chat/sessions/${activeSessionId}/files`),
+        ]);
+        if (cancelled) return;
+        setMessages(messageRes.messages);
+        setFiles(fileRes.files);
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load messages");
+        if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load chat");
       }
     })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [activeSessionId]);
 
   const createSession = useCallback(async () => {
+    setError("");
     try {
       const res = await apiFetch<{ session: ChatSession }>("/chat/sessions", {
         method: "POST",
         body: JSON.stringify({ courseId, mode }),
       });
-      setSessions([res.session, ...sessions]);
-      setActiveSessionId(res.session._id);
+      setSessions((prev) => [res.session, ...prev]);
+      selectSession(res.session._id);
       setMessages([]);
+      setFiles([]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create session");
+      setError(err instanceof Error ? err.message : "Failed to create chat");
     }
-  }, [courseId, mode, sessions]);
+  }, [courseId, mode, selectSession]);
 
-  const sendMessage = useCallback(async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!input.trim() || !activeSessionId) return;
+  useImperativeHandle(ref, () => ({ createSession }), [createSession]);
 
-    const optimistic: ChatMessage = {
-      _id: `temp-${Date.now()}`,
-      role: "user",
-      content: input,
-      mode,
-      createdAt: new Date().toISOString(),
-    };
-    setMessages(prev => [...prev, optimistic]);
+  const sendMessage = async (event: FormEvent) => {
+    event.preventDefault();
+    const content = input.trim();
+    if (!content) return;
+    if (sending) return;
+
+    // Auto-start a conversation on first message so there is no dead-end state.
+    const targetSessionId = activeSessionId ?? (await createSessionAndGetId());
+    if (!targetSessionId) return;
+
+    const tempId = `temp-${Date.now()}`;
+    setMessages((prev) => [
+      ...prev,
+      { _id: tempId, role: "user", content, mode, createdAt: new Date().toISOString() },
+    ]);
     setInput("");
     setSending(true);
     setError("");
 
     try {
       const res = await apiFetch<{
-        assistantMessage: { _id: string; role: string; content: string; steps: unknown[]; createdAt: string };
-      }>(`/chat/sessions/${activeSessionId}/messages`, {
+        userMessage: { _id: string; role: string; content: string; createdAt: string };
+        assistantMessage: {
+          _id: string;
+          role: string;
+          content: string;
+          steps: ChatMessage["toolSteps"];
+          createdAt: string;
+        };
+      }>(`/chat/sessions/${targetSessionId}/messages`, {
         method: "POST",
-        body: JSON.stringify({ content: input, mode, fileIds: uploadedFileRefs.map(f => f.id) }),
+        body: JSON.stringify({ content, mode, fileIds: files.map((file) => file._id) }),
       });
-      setMessages(prev => [
-        ...prev.filter(m => m._id !== optimistic._id),
+
+      setMessages((prev) => [
+        ...prev.map((message) =>
+          message._id === tempId
+            ? { ...message, _id: res.userMessage._id, createdAt: res.userMessage.createdAt }
+            : message,
+        ),
         {
           _id: res.assistantMessage._id,
-          role: res.assistantMessage.role as ChatMessage["role"],
+          role: "assistant",
           content: res.assistantMessage.content,
           mode,
           toolSteps: res.assistantMessage.steps,
           createdAt: res.assistantMessage.createdAt,
         },
       ]);
+      void loadSessions();
     } catch (err) {
+      setMessages((prev) => prev.filter((message) => message._id !== tempId));
+      setInput(content);
       setError(err instanceof Error ? err.message : "Failed to send message");
     } finally {
       setSending(false);
     }
-  }, [input, activeSessionId, mode, sessions, uploadedFileRefs]);
+  };
 
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+  /** Creates a session and returns its id (used by the first send). */
+  const createSessionAndGetId = async (): Promise<string | null> => {
+    setError("");
+    try {
+      const res = await apiFetch<{ session: ChatSession }>("/chat/sessions", {
+        method: "POST",
+        body: JSON.stringify({ courseId, mode }),
+      });
+      setSessions((prev) => [res.session, ...prev]);
+      selectSession(res.session._id);
+      return res.session._id;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create chat");
+      return null;
+    }
+  };
 
-  // Save file records when files are selected
-  useEffect(() => {
-    if (selectedFiles.length === 0) return;
-    // Save each selected file record to the backend
-    selectedFiles.forEach(async file => {
-      try {
-        const formData = new FormData();
-        formData.append("originalName", file.name);
-        formData.append("mimeType", file.type);
-        formData.append("size", file.size.toString());
-        // We'll use a placeholder URL since Cloudinary upload requires signed URLs
-        // In production, the frontend would upload to Cloudinary first
-        const res = await apiFetch<{ url: string; publicId: string }>("/chat/sessions/" + activeSessionId + "/files", {
-          method: "POST",
-          body: JSON.stringify({
-            originalName: file.name,
-            mimeType: file.type,
-            size: file.size,
-            url: URL.createObjectURL(file),
-            publicId: "placeholder_" + Date.now(),
-          }),
-        });
-        // Update the ref with the saved record's id and url
-        setUploadedFileRefs(prev => [...prev, { id: "temp_" + Date.now(), name: file.name, size: file.size, url: URL.createObjectURL(file) }]);
-      } catch (err) {
-        console.error("Failed to save file record", err);
+  const handleFiles = async (chosen: File[]) => {
+    let targetSessionId = activeSessionId;
+    if (!targetSessionId) {
+      targetSessionId = await createSessionAndGetId();
+      if (!targetSessionId) return;
+    }
+
+    setUploading(true);
+    setError("");
+    try {
+      for (const file of chosen) {
+        if (file.size > MAX_FILE_BYTES) {
+          setError(`${file.name} is larger than ${formatBytes(MAX_FILE_BYTES)}.`);
+          continue;
+        }
+        const signature = await apiFetch<UploadSignature>(
+          `/chat/sessions/${targetSessionId}/files/signature`,
+          { method: "POST" },
+        );
+        const uploaded = await uploadToCloudinary(file, signature);
+        const extractedText = await readTextFile(file);
+        const saved = await apiFetch<{ file: StoredFile }>(
+          `/chat/sessions/${targetSessionId}/files`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              originalName: file.name,
+              mimeType: file.type || "application/octet-stream",
+              size: file.size,
+              url: uploaded.url,
+              publicId: uploaded.publicId,
+              extractedText,
+            }),
+          },
+        );
+        setFiles((prev) =>
+          prev.some((item) => item._id === saved.file._id) ? prev : [saved.file, ...prev],
+        );
       }
-    });
-  }, [selectedFiles, activeSessionId, apiFetch]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "File upload failed");
+    } finally {
+      setUploading(false);
+    }
+  };
 
   return (
-    <section className="card lern-chat" style={{ height: "100%", display: "flex", flexDirection: "column" }}>
-      <div className="between" style={{ padding: "0.75rem 1rem", borderBottom: "1px solid var(--border)" }}>
-        <div>
-          <div style={{ fontWeight: 700, fontSize: "0.95rem", letterSpacing: "-0.01em" }}>🤖 Lern</div>
-          <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>{courseTitle}</div>
+    <section
+      className="lern-chat"
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        height: "100%",
+        minHeight: compact ? 420 : "70vh",
+        overflow: "hidden",
+        background: "var(--bg-card)",
+        borderRadius: 16,
+        border: "1px solid var(--border)",
+      }}
+    >
+      <header className="lern-chat-head">
+        <div className="lern-chat-title">
+          <strong>Lern</strong>
+          <span className="lern-ellipsis">{courseTitle}</span>
         </div>
-        <div style={{ display: "flex", gap: "0.4rem" }}>
-          <button
-            onClick={() => setMode("chat")}
-            className={`btn btn-sm ${mode === "chat" ? "btn-accent" : "btn-secondary"}`}
-          >
-            Chat
-          </button>
-          <button
-            onClick={() => setMode("agent")}
-            className={`btn btn-sm ${mode === "agent" ? "btn-accent" : "btn-secondary"}`}
-          >
-            Agent
-          </button>
-        </div>
-      </div>
-
-      {error && (
-        <div className=\"alert alert-error\" style={{ padding: \"0.5rem 1rem\", margin: 0 }}>{error}</div>
-      )}
-
-
-      {error && (
-        <div className="alert alert-error" style={{ padding: "0.5rem 1rem", margin: 0 }}>{error}</div>
-      )}
-
-      <div style={{ padding: "0.5rem 1rem 0" }}>
-        {sessions.length === 0 ? (
-          <button onClick={createSession} className="btn btn-secondary btn-sm" style={{ width: "100%" }}>
-            Start New Chat
-          </button>
-        ) : (
-          <div style={{ display: "flex", gap: "0.4rem", overflowX: "auto", marginBottom: "0.6rem", paddingBottom: "0.4rem" }}>
-            {sessions.map(s => (
+        <div className="lern-chat-actions">
+          <div className="lern-segmented" role="group" aria-label="Mode">
+            {(["chat", "agent"] as ChatMode[]).map((option) => (
               <button
-                key={s._id}
-                onClick={() => setActiveSessionId(s._id)}
-                className={`btn btn-sm ${activeSessionId === s._id ? "btn-accent" : "btn-secondary"}`}
-                style={{ whiteSpace: "nowrap" }}
+                key={option}
+                type="button"
+                onClick={() => setMode(option)}
+                className={mode === option ? "is-active" : ""}
               >
-                {s.mode === "agent" ? "🔧" : "💬"} {s.title}
+                {option === "chat" ? "Chat" : "Agent"}
               </button>
             ))}
-            <button onClick={createSession} className="btn btn-sm">+ New</button>
           </div>
-        )}
-      </div>
-
-      <div style={{ padding: "0.5rem 1rem", background: "var(--bg-elevated)", borderRadius: 12, marginBottom: "0.5rem" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-          <input
-            type="file"
-            multiple
-            accept=".pdf,.doc,.docx,.txt,.jpg,.jpeg,.png"
-            style={{ display: "none" }}
-            onChange={e => setSelectedFiles(e.target.files)}
-          />
           <button
-            onClick={() => setSelectedFiles(prev => prev.filter(f => f.name !== window.event.target.name))}
-            className="btn btn-sm btn-outline"
-            style={{ display: "none" }}
+            type="button"
+            className="lern-icon-btn"
+            onClick={createSession}
+            title="New chat"
+            aria-label="New chat"
           >
-            Remove
+            +
           </button>
-          <span className="muted" style={{ fontSize: "0.8rem" }}>
-            {selectedFiles.length} file(s) selected
-          </span>
         </div>
-        {selectedFiles.length > 0 && (
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem", marginTop: "0.4rem" }}>
-            {selectedFiles.map((file, idx) => (
-              <div
-                key={idx}
-                style={{
-                  background: "var(--border)",
-                  borderRadius: 999,
-                  padding: "0.3rem 0.6rem",
-                  fontSize: "0.75rem",
-                  color: "var(--text-muted)",
-                  whiteSpace: "nowrap",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                }}
-              >
-                {file.name.length > 20 ? file.name.substring(0, 20) + "…" : file.name}
-                <button
-                  onClick={() =>
-                    setSelectedFiles(selectedFiles.filter((_, i) => i !== idx))
-                  }
-                  style={{ marginLeft: "0.4rem", background: "none", border: "none", color: "var(--text-muted)", fontSize: "0.75rem", cursor: "pointer" }}
-                >
-                  ×
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-        <button
-          onClick={() => setSelectedFiles([])}
-          className="btn btn-sm btn-outline"
-          style={{ marginTop: "0.5rem", width: "100%" }}
-          disabled={selectedFiles.length === 0}
-        >
-          Clear selection
-        </button>
-      </div>
-      <div style={{ padding: \"0.5rem 1rem 0\" }}>
-        {sessions.length === 0 ? (
-          <button onClick={createSession} className=\"btn btn-secondary btn-sm\" style={{ width: \"100%\" }}>
-            Start New Chat
-          </button>
-        ) : (
-          <div style={{ display: \"flex\", gap: \"0.4rem\", overflowX: \"auto\", marginBottom: \"0.6rem\", paddingBottom: \"0.4rem\" }}>
-            {sessions.map(s => (
-              <button
-                key={s._id}
-                onClick={() => setActiveSessionId(s._id)}
-                className={\tn btn-sm \\}
-                style={{ whiteSpace: \"nowrap\" }}
-              >
-                {s.mode === \"agent\" ? \"🔧\" : \"💬\"} {s.title}
-              </button>
-            ))}
-            <button onClick={createSession} className=\"btn btn-sm\">+ New</button>
-          </div>
-        )}
-      </div>
+      </header>
 
-      {/* File upload area */}
-      <div style={{ padding: \"0.5rem 1rem\", background: \"var(--bg-elevated)\", borderRadius: 12, marginBottom: \"0.5rem\" }}>
-        <div style={{ display: \"flex\", alignItems: \"center\", gap: \"0.5rem\" }}>
-          <button
-            onClick={() => setSelectedFiles(prev => [...prev, ...window.event.target.files])}
-            className=\"btn btn-sm btn-outline\"
-            style={{ display: \"none\" }}
-          >
-            <input
-              type=\"file\"
-              multiple
-              onChange={e => setSelectedFiles(e.target.files)}
-              accept=\".pdf,.doc,.docx,.txt,.jpg,.jpeg,.png,.png\"
-            />
-          </button>
-          <button
-            onClick={() => setSelectedFiles(prev => prev.filter(f => f.name !== window.event.target.name))}
-            className=\"btn btn-sm btn-outline\"
-            style={{ display: \"none\" }}
-          >
-            Remove
-          </button>
-          <span className=\"muted\" style={{ fontSize: \"0.8rem\" }}>
-            {selectedFiles.length} file(s) selected
-          </span>
-        </div>
-        {selectedFiles.length > 0 && (
-          <div style={{ display: \"flex\", flexWrap: \"wrap\", gap: \"0.4rem\", marginTop: \"0.4rem\" }}>
-            {selectedFiles.map((file, idx) => (
-              <div
-                key={idx}
-                style={{
-                  background: \"var(--border)\",
-                  borderRadius: 999,
-                  padding: \"0.3rem 0.6rem\",
-                  fontSize: \"0.75rem\",
-                  color: \"var(--text-muted)\",
-                  whiteSpace: \"nowrap\",
-                  overflow: \"hidden\",
-                  textOverflow: \"ellipsis\",
-                }}
-              >
-                {file.name.length > 20 ? file.name.substring(0, 20) + \"…\" : file.name}
-                <button
-                  onClick={() =>
-                    setSelectedFiles(
-                      selectedFiles.filter((_, i) => i !== idx)
-                    )
-                  }
-                  style={{
-                    marginLeft: \"0.4rem\",
-                    background: \"none\",
-                    border: \"none\",
-                    color: \"var(--text-muted)\",
-                    fontSize: \"0.75rem\",
-                    cursor: \"pointer\",
-                  }}
-                >
-                  ×
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-        <button
-          onClick={() => setSelectedFiles([])}
-          className=\"btn btn-sm btn-outline\"
-          style={{ marginTop: \"0.5rem\", width: \"100%\" }}
-          disabled={selectedFiles.length === 0}
-        >
-          Clear selection
-        </button>
-      </div>
-        <div className="alert alert-error" style={{ padding: "0.5rem 1rem", margin: 0 }}>{error}</div>
+      {showSessionBar && (
+        <LernSessionBar
+          sessions={sessions}
+          activeSessionId={activeSessionId}
+          onSelect={selectSession}
+          onCreate={createSession}
+        />
       )}
 
-      <div style={{ padding: "0.5rem 1rem 0" }}>
-        {sessions.length === 0 ? (
-          <button onClick={createSession} className="btn btn-secondary btn-sm" style={{ width: "100%" }}>
-            Start New Chat
-          </button>
-        ) : (
-          <div style={{ display: "flex", gap: "0.4rem", overflowX: "auto", marginBottom: "0.6rem", paddingBottom: "0.4rem" }}>
-            {sessions.map(s => (
-              <button
-                key={s._id}
-                onClick={() => setActiveSessionId(s._id)}
-                className={`btn btn-sm ${activeSessionId === s._id ? "btn-accent" : "btn-secondary"}`}
-                style={{ whiteSpace: "nowrap" }}
-              >
-                {s.mode === "agent" ? "🔧" : "💬"} {s.title}
-              </button>
-            ))}
-            <button onClick={createSession} className="btn btn-sm">+ New</button>
-          </div>
-        )}
-      </div>
+      {error && <div className="lern-chat-error">{error}</div>}
 
-      <div
-        style={{
-          flex: 1,
-          overflowY: "auto",
-          padding: "1rem",
-          display: "flex",
-          flexDirection: "column",
-          gap: "0.75rem",
-        }}
-      >
-        {messages.map(msg => (
-          <div
-            key={msg._id}
-            style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}
-          >
-            {msg.role === "user" ? (
-              <div
-                style={{
-                  padding: "0.6rem 0.9rem",
-                  background: "linear-gradient(135deg, var(--primary), #4f46e5)",
-                  color: "#fff",
-                  borderRadius: 12,
-                  maxWidth: "80%",
-                  alignSelf: "flex-end",
-                  fontSize: "0.92rem",
-                  whiteSpace: "pre-wrap",
-                }}
-              >
-                {msg.content}
-              </div>
-            ) : (
-              <div style={{ alignSelf: "flex-start" }}>
-                <div
-                  style={{
-                    padding: "0.6rem 0.9rem",
-                    background: "linear-gradient(135deg, #10b981, #059669)",
-                    color: "#fff",
-                    borderRadius: 12,
-                    maxWidth: "85%",
-                    fontSize: "0.92rem",
-                    whiteSpace: "pre-wrap",
-                  }}
-                >
-                  <LernMarkdown content={msg.content} />
-                </div>
-                {msg.mode === "agent" && msg.toolSteps && msg.toolSteps.length > 0 && (
-                  <div style={{ marginTop: "0.4rem", display: "flex", flexDirection: "column", gap: "0.3rem" }}>
-                    {msg.toolSteps.map((step: unknown, i: number) => {
-                      const s = step as { type: string; content?: string; toolCall?: { name: string; arguments: unknown }; result?: string };
-                      const icon = stepIcon[s.type] ?? "•";
-                      if (s.type === "reasoning") {
-                        return (
-                          <div key={i} style={{ fontSize: "0.82rem", color: "var(--text-muted)", paddingLeft: "0.5rem" }}>
-                            <span style={{ marginRight: "0.3rem" }}>{icon}</span>{" "}
-                            {s.content}
-                          </div>
-                        );
-                      }
-                      if (s.type === "tool_call") {
-                        return (
-                          <div key={i} style={{ fontSize: "0.82rem", color: "var(--cyan)", paddingLeft: "0.5rem" }}>
-                            <span style={{ marginRight: "0.3rem" }}>{icon}</span>{" "}
-                            <strong>{s.toolCall?.name}</strong>({JSON.stringify(s.toolCall?.arguments ?? {})})
-                          </div>
-                        );
-                      }
-                      if (s.type === "tool_result") {
-                        return (
-                          <div key={i} style={{ fontSize: "0.82rem", color: "var(--text-muted)", paddingLeft: "0.5rem" }}>
-                            <span style={{ marginRight: "0.3rem" }}>{icon}</span>{" "}
-                            {s.result}
-                          </div>
-                        );
-                      }
-                      return null;
-                    })}
-                  </div>
-                )}
-                {uploadedFileRefs.length > 0 && (
-                  <div style={{ marginTop: "0.4rem", display: "flex", flexDirection: "column", gap: "0.2rem" }}>
-                    {uploadedFileRefs.map((ref, i) => (
-                      <div
-                        key={i}
-                        style={{
-                          fontSize: "0.75rem",
-                          color: "var(--text-muted)",
-                          paddingLeft: "0.5rem",
-                        }}
-                      >
-                        <span style={{ marginRight: "0.3rem" }}>{"📄"}</span>{" "}
-                        {ref.name} ({ref.size > 1024 ? (ref.size / 1024).toFixed(1) + " KB" : ref.size + " bytes"})
-                        <button
-                          onClick={() => setSelectedFiles(prev => prev.filter(f => f.id !== ref.id))}
-                          style={{
-                            marginLeft: "0.8rem",
-                            background: "none",
-                            border: "none",
-                            color: "var(--text-muted)",
-                            fontSize: "0.75rem",
-                            cursor: "pointer",
-                          }}
-                        >
-                          ×
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        ))}
-        <div ref={messagesEndRef} />
-      </div>
+      <LernTranscript messages={messages} sending={sending} hasSession={Boolean(activeSessionId)} />
 
-      <form
-        onSubmit={sendMessage}
-        style={{ padding: "0.75rem 1rem", borderTop: "1px solid var(--border)", display: "flex", gap: "0.5rem", background: "var(--bg-elevated)", borderBottomLeftRadius: 18, borderBottomRightRadius: 18 }}
-      >
+      {files.length > 0 && (
+        <div className="lern-chat-files">
+          {files.map((file) => (
+            <a key={file._id} href={file.url} target="_blank" rel="noopener noreferrer">
+              📄 {file.originalName}
+            </a>
+          ))}
+        </div>
+      )}
+
+      <form className="lern-composer" onSubmit={sendMessage}>
         <input
-          type="text"
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept=".pdf,.doc,.docx,.txt,.md,.jpg,.jpeg,.png"
+          style={{ display: "none" }}
+          onChange={(event) => {
+            const chosen = Array.from(event.target.files ?? []);
+            event.target.value = "";
+            if (chosen.length > 0) void handleFiles(chosen);
+          }}
+        />
+        <button
+          type="button"
+          className="lern-icon-btn"
+          disabled={uploading}
+          onClick={() => fileInputRef.current?.click()}
+          title="Attach file"
+          aria-label="Attach file"
+        >
+          {uploading ? "…" : "📎"}
+        </button>
+        <textarea
           value={input}
-          onChange={e => setInput(e.target.value)}
-          placeholder={mode === "agent" ? "e.g. solve this numerical…, explain X with analogy…" : "Ask Lern about this course…"}
-          disabled={sending || !activeSessionId}
-          className="input"
-          style={{ flex: 1 }}
+          onChange={(event) => setInput(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey) {
+              event.preventDefault();
+              void sendMessage(event as unknown as FormEvent);
+            }
+          }}
+          placeholder={mode === "agent" ? "Ask Lern to solve or explain…" : "Message Lern…"}
+          rows={1}
+          disabled={sending}
+          className="lern-input"
         />
         <button
           type="submit"
-          disabled={sending || !input.trim() || !activeSessionId}
-          className="btn btn-sm btn-accent"
+          className="lern-send-btn"
+          disabled={sending || !input.trim()}
+          aria-label="Send"
         >
-          {sending ? "Sending…" : "Send"}
+          {sending ? "…" : "↑"}
         </button>
       </form>
     </section>
   );
-}
+});
 
-
-
-
-
-
-
+export default LernChat;

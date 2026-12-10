@@ -8,28 +8,59 @@ import { authRouter } from "./routes/auth.routes.js";
 import { courseRouter } from "./routes/course.routes.js";
 import { healthRouter } from "./routes/health.routes.js";
 import { mediaRouter } from "./routes/media.routes.js";
+import { playbackRouter } from "./routes/playback.routes.js";
 import { paymentRouter } from "./routes/payment.routes.js";
 import { progressRouter } from "./routes/progress.routes.js";
 import { chatRouter } from "./routes/chat.routes.js";
 
 export function createApp() {
   const app = express();
+  app.disable("x-powered-by");
 
+  const allowedOrigins = new Set(env.frontendUrls);
   app.use(
     cors({
-      origin: env.frontendUrl,
+      origin(origin, callback) {
+        // Same-origin/non-browser requests have no Origin header.
+        if (!origin || allowedOrigins.has(origin)) {
+          return callback(null, true);
+        }
+        return callback(null, false);
+      },
       credentials: true,
     }),
   );
 
-  // Stripe requires the raw body buffer to verify cryptographic webhook signatures.
-  app.post(
-    "/api/stripe/webhook",
+  // All API routes live on a single router so it can be mounted twice: under
+  // "/api" for normal use, and at root in case a proxy/platform strips the
+  // prefix. Without this, a rewrite mismatch makes every route 404 in prod.
+  const api = express.Router();
+
+  // Stripe requires the raw body buffer to verify webhook signatures. This must
+  // be registered before express.json() so the body is not parsed.
+  api.post(
+    "/stripe/webhook",
     express.raw({ type: "application/json" }),
     PaymentController.webhook,
   );
 
-  app.use(express.json());
+  api.use(express.json({ limit: "1mb" }));
+
+  api.use("/health", healthRouter);
+  api.use("/auth", authRouter);
+  api.use("/admin", adminRouter);
+  api.use("/courses", courseRouter);
+  api.use("/media", mediaRouter);
+  api.use("/playback", playbackRouter);
+  api.use("/payments", paymentRouter);
+  api.use("/progress", progressRouter);
+  api.use("/chat", chatRouter);
+
+  api.use((_req, res) => {
+    res.status(404).json({ error: "Not found" });
+  });
+
+  api.use(errorHandler);
 
   app.get("/", (_req, res) => {
     res.json({
@@ -39,15 +70,8 @@ export function createApp() {
     });
   });
 
-  app.use("/api/health", healthRouter);
-  app.use("/api/auth", authRouter);
-  app.use("/api/admin", adminRouter);
-  app.use("/api/courses", courseRouter);
-  app.use("/api/media", mediaRouter);
-  app.use("/api/payments", paymentRouter);
-  app.use("/api/progress", progressRouter);
-  app.use("/api/chat", chatRouter);
+  app.use("/api", api);
+  app.use("/", api);
 
-  app.use(errorHandler);
   return app;
 }

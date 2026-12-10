@@ -3,22 +3,14 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { LessonUploader } from "@/components/LessonUploader";
 import { RoleGuard } from "@/components/RoleGuard";
+import LessonComposer, { type UploadedVideo } from "@/components/studio/LessonComposer";
+import CourseSidebar, {
+  type CourseAnalytics,
+  type PublishCheck,
+} from "@/components/studio/CourseSidebar";
 import { apiFetch } from "@/lib/api";
-import type { CourseDetail, CourseStatus, ModuleItem } from "@/lib/types";
-
-interface CourseAnalytics {
-  averageCompletionPercent: number;
-  students: Array<{
-    studentId: string;
-    name: string;
-    email: string;
-    completedCount: number;
-    totalLessons: number;
-    completionPercent: number;
-  }>;
-}
+import { formatMoney, type CourseDetail, type CourseStatus, type ModuleItem } from "@/lib/types";
 
 export default function TeacherCourseEditorPage() {
   const { id } = useParams<{ id: string }>();
@@ -26,15 +18,9 @@ export default function TeacherCourseEditorPage() {
 
   const [course, setCourse] = useState<CourseDetail | null>(null);
   const [analytics, setAnalytics] = useState<CourseAnalytics | null>(null);
+  const [addingToModule, setAddingToModule] = useState<number | null>(null);
   const [moduleTitle, setModuleTitle] = useState("");
-  const [lessonTitle, setLessonTitle] = useState("");
-  const [targetModuleIdx, setTargetModuleIdx] = useState(0);
-  const [isFreePreview, setIsFreePreview] = useState(false);
-  const [uploadedVideo, setUploadedVideo] = useState<{
-    videoUrl: string;
-    videoPublicId: string;
-    durationSeconds: number;
-  } | null>(null);
+  const [addingModule, setAddingModule] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
@@ -55,53 +41,63 @@ export default function TeacherCourseEditorPage() {
     void loadCourse();
   }, [loadCourse]);
 
-  const saveModules = async (modules: ModuleItem[], notice: string) => {
+  const saveModules = async (modules: ModuleItem[], notice: string): Promise<boolean> => {
     setError("");
     setMessage("");
-    const res = await apiFetch<{ course: CourseDetail }>(`/courses/${id}`, {
-      method: "PATCH",
-      body: JSON.stringify({ modules }),
-    });
-    setCourse(res.course);
-    setMessage(notice);
+    try {
+      const res = await apiFetch<{ course: CourseDetail }>(`/courses/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ modules }),
+      });
+      setCourse(res.course);
+      setMessage(notice);
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save changes");
+      return false;
+    }
   };
 
-  const addModule = async (e: FormEvent) => {
-    e.preventDefault();
+  const addModule = async (event: FormEvent) => {
+    event.preventDefault();
     if (!course || !moduleTitle.trim()) return;
     const next: ModuleItem[] = [
       ...course.modules,
       { title: moduleTitle.trim(), order: course.modules.length, lessons: [] },
     ];
-    await saveModules(next, "Module added");
-    setModuleTitle("");
+    const ok = await saveModules(next, "Module added");
+    if (ok) {
+      setModuleTitle("");
+      setAddingModule(false);
+    }
   };
 
-  const addLesson = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!course || !lessonTitle.trim() || !course.modules[targetModuleIdx]) return;
+  const addLesson = async (
+    moduleIndex: number,
+    video: UploadedVideo | null,
+    title: string,
+    isFreePreview: boolean,
+  ): Promise<boolean> => {
+    if (!course) return false;
     const next = course.modules.map((mod, idx) =>
-      idx !== targetModuleIdx
+      idx !== moduleIndex
         ? mod
         : {
             ...mod,
             lessons: [
               ...mod.lessons,
               {
-                title: lessonTitle.trim(),
+                title,
                 order: mod.lessons.length,
                 isFreePreview,
-                videoUrl: uploadedVideo?.videoUrl,
-                videoPublicId: uploadedVideo?.videoPublicId,
-                durationSeconds: uploadedVideo?.durationSeconds,
+                // Only the public id is persisted; playback URLs are signed on demand.
+                videoPublicId: video?.videoPublicId,
+                durationSeconds: video?.durationSeconds,
               },
             ],
           },
     );
-    await saveModules(next, "Lesson saved");
-    setLessonTitle("");
-    setUploadedVideo(null);
-    setIsFreePreview(false);
+    return saveModules(next, "Lesson added");
   };
 
   const changeStatus = async (status: CourseStatus) => {
@@ -113,13 +109,20 @@ export default function TeacherCourseEditorPage() {
         body: JSON.stringify({ status }),
       });
       setCourse(res.course);
-      setMessage(`Course status updated to ${status}`);
+      setMessage(`Course is now ${status}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Status update failed");
     }
   };
 
   const deleteCourse = async () => {
+    if (
+      !window.confirm(
+        "Delete this course permanently? This cannot be undone. Courses with enrolled students must be archived instead.",
+      )
+    ) {
+      return;
+    }
     setError("");
     try {
       await apiFetch(`/courses/${id}`, { method: "DELETE" });
@@ -129,105 +132,218 @@ export default function TeacherCourseEditorPage() {
     }
   };
 
+  const lessonCount =
+    course?.modules.reduce((sum, mod) => sum + mod.lessons.length, 0) ?? 0;
+  const videoCount =
+    course?.modules.reduce(
+      (sum, mod) => sum + mod.lessons.filter((l) => l.videoPublicId || l.videoUrl).length,
+      0,
+    ) ?? 0;
+  const hasPrice =
+    (course?.pricing.oneTimePriceCents ?? 0) > 0 ||
+    (course?.pricing.monthlyPriceCents ?? 0) > 0;
+
+  const checks: PublishCheck[] = [
+    { label: "At least one module", done: (course?.modules.length ?? 0) > 0 },
+    { label: "At least one lesson", done: lessonCount > 0 },
+    { label: "At least one lesson with video", done: videoCount > 0 },
+    { label: "A price set", done: hasPrice },
+  ];
+  const publishReady = checks.every((check) => check.done);
+
   return (
     <RoleGuard role="teacher">
       <main className="container">
-        <div className="between">
-          <Link href="/teacher" className="btn btn-secondary btn-sm">&larr; Teacher Studio</Link>
-          {course && (
-            <div className="row">
-              <span className="badge badge-primary">{course.status}</span>
-              {course.status !== "published" && (
-                <button onClick={() => changeStatus("published")} className="btn btn-accent btn-sm">
-                  Publish Live
-                </button>
-              )}
-              {course.status !== "archived" && (
-                <button onClick={() => changeStatus("archived")} className="btn btn-secondary btn-sm">
-                  Archive
-                </button>
-              )}
-              <button onClick={deleteCourse} className="btn btn-danger btn-sm">
-                Delete
-              </button>
-            </div>
-          )}
+        <div className="row" style={{ marginBottom: "1.25rem", gap: "0.75rem" }}>
+          <Link href="/teacher" className="btn btn-ghost btn-sm">
+            ← Studio
+          </Link>
+          <span className="muted" style={{ fontSize: "0.8rem" }}>
+            {course?.title}
+          </span>
         </div>
 
-        {error && <div className="alert alert-error mt-2">{error}</div>}
-        {message && <div className="alert alert-success mt-2">{message}</div>}
+        {error && <div className="alert alert-error">{error}</div>}
+        {message && <div className="alert alert-success">{message}</div>}
 
-        {course && (
+        {!course ? (
+          <div className="card">Loading course…</div>
+        ) : (
           <>
-            <h1 className="mt-2">{course.title}</h1>
-            <p className="muted">{course.enrolledCount} enrolled · Avg completion {analytics?.averageCompletionPercent ?? 0}%</p>
+            <header className="studio-head">
+              <div>
+                <div className="row" style={{ gap: "0.6rem", marginBottom: "0.5rem" }}>
+                  <span className={`status-dot is-${course.status}`}>{course.status}</span>
+                  <span className="muted" style={{ fontSize: "0.78rem" }}>
+                    {course.enrolledCount} enrolled · {lessonCount} lessons ·{" "}
+                    {formatMoney(course.pricing?.oneTimePriceCents)} one-time
+                  </span>
+                </div>
+                <h1>{course.title}</h1>
+                <p>{course.description}</p>
+              </div>
 
-            <div className="grid grid-2 mt-3" style={{ alignItems: "start" }}>
-              <form onSubmit={addModule} className="card">
-                <h3>1. Add Module</h3>
-                <div className="field mt-2">
-                  <input className="input" required value={moduleTitle} onChange={(e) => setModuleTitle(e.target.value)} placeholder="Module title" />
-                </div>
-                <button type="submit" className="btn btn-sm">Add Module</button>
-              </form>
-
-              <form onSubmit={addLesson} className="card">
-                <h3>2. Add Lesson + Video</h3>
-                <div className="field mt-2">
-                  <label className="label">Module</label>
-                  <select className="select" value={targetModuleIdx} onChange={(e) => setTargetModuleIdx(Number(e.target.value))}>
-                    {course.modules.map((m, idx) => (
-                      <option key={m._id ?? idx} value={idx}>{m.title}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field">
-                  <label className="label">Lesson Title</label>
-                  <input className="input" required value={lessonTitle} onChange={(e) => setLessonTitle(e.target.value)} />
-                </div>
-                <div className="field">
-                  <label className="label">Upload Video (Direct to Cloudinary)</label>
-                  <LessonUploader onUploaded={setUploadedVideo} />
-                </div>
-                <label className="row" style={{ marginBottom: "1rem", cursor: "pointer" }}>
-                  <input type="checkbox" checked={isFreePreview} onChange={(e) => setIsFreePreview(e.target.checked)} />
-                  <span className="label">Mark as Free Preview</span>
-                </label>
-                <button type="submit" disabled={course.modules.length === 0} className="btn btn-sm">
-                  Save Lesson
+              <div className="row" style={{ gap: "0.45rem" }}>
+                {course.status !== "published" && (
+                  <button
+                    onClick={() => changeStatus("published")}
+                    className="btn btn-accent btn-sm"
+                    disabled={!publishReady}
+                    title={
+                      publishReady
+                        ? "Publish this course"
+                        : "Complete the checklist before publishing"
+                    }
+                  >
+                    Publish
+                  </button>
+                )}
+                {course.status === "published" && (
+                  <button
+                    onClick={() => changeStatus("draft")}
+                    className="btn btn-secondary btn-sm"
+                  >
+                    Unpublish
+                  </button>
+                )}
+                {course.status !== "archived" && (
+                  <button
+                    onClick={() => changeStatus("archived")}
+                    className="btn btn-secondary btn-sm"
+                  >
+                    Archive
+                  </button>
+                )}
+                <button onClick={deleteCourse} className="btn btn-danger btn-sm">
+                  Delete
                 </button>
-              </form>
-            </div>
+              </div>
+            </header>
 
-            <section className="card mt-3">
-              <h3>Student Completion Analytics</h3>
-              {!analytics || analytics.students.length === 0 ? (
-                <p className="muted mt-1">No active enrolled students yet.</p>
-              ) : (
-                <div className="table-wrap mt-2">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Student</th>
-                        <th>Email</th>
-                        <th>Completed</th>
-                        <th>Progress</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {analytics.students.map((s) => (
-                        <tr key={s.studentId}>
-                          <td>{s.name}</td>
-                          <td className="muted">{s.email}</td>
-                          <td>{s.completedCount}/{s.totalLessons}</td>
-                          <td><span className="badge badge-primary">{s.completionPercent}%</span></td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+            <div className="builder" style={{ marginTop: "1.75rem" }}>
+              <section>
+                <div className="between" style={{ marginBottom: "1rem" }}>
+                  <h2 style={{ fontSize: "1.25rem" }}>Outline</h2>
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setAddingModule((prev) => !prev)}
+                  >
+                    + Module
+                  </button>
                 </div>
-              )}
-            </section>
+
+                {addingModule && (
+                  <form
+                    className="inline-form"
+                    style={{
+                      border: "1px solid var(--line)",
+                      borderRadius: 14,
+                      marginBottom: "0.75rem",
+                    }}
+                    onSubmit={addModule}
+                  >
+                    <div className="field" style={{ marginBottom: 0 }}>
+                      <label className="label">Module title</label>
+                      <input
+                        className="input"
+                        autoFocus
+                        required
+                        value={moduleTitle}
+                        onChange={(e) => setModuleTitle(e.target.value)}
+                        placeholder="e.g. Foundations"
+                      />
+                    </div>
+                    <div className="row" style={{ gap: "0.5rem" }}>
+                      <button type="submit" className="btn btn-sm">
+                        Add module
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => setAddingModule(false)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {course.modules.length === 0 ? (
+                  <div className="empty-state">
+                    <h3>Start with a module</h3>
+                    <p>
+                      Modules group your lessons — for example “Foundations” or “Advanced
+                      patterns”.
+                    </p>
+                    <button className="btn" onClick={() => setAddingModule(true)}>
+                      Add a module
+                    </button>
+                  </div>
+                ) : (
+                  course.modules.map((mod, modIndex) => (
+                    <div key={mod._id ?? modIndex} className="outline-module">
+                      <div className="outline-module-head">
+                        <span className="outline-module-no">
+                          {String(modIndex + 1).padStart(2, "0")}
+                        </span>
+                        <span className="outline-module-title">{mod.title}</span>
+                        <span className="muted" style={{ fontSize: "0.74rem" }}>
+                          {mod.lessons.length} lessons
+                        </span>
+                      </div>
+
+                      {mod.lessons.length === 0 ? (
+                        <div className="outline-lesson-empty">No lessons yet.</div>
+                      ) : (
+                        mod.lessons.map((lesson, lessonIndex) => (
+                          <div key={lesson._id ?? lessonIndex} className="outline-lesson">
+                            <span className="outline-lesson-no">
+                              {String(lessonIndex + 1).padStart(2, "0")}
+                            </span>
+                            <span className="outline-lesson-title">{lesson.title}</span>
+                            {lesson.videoPublicId ? (
+                              <span className="badge badge-success">video</span>
+                            ) : (
+                              <span className="badge">no video</span>
+                            )}
+                            {lesson.isFreePreview ? (
+                              <span className="badge badge-primary">free</span>
+                            ) : (
+                              <span />
+                            )}
+                          </div>
+                        ))
+                      )}
+
+                      {addingToModule === modIndex ? (
+                        <LessonComposer
+                          onCancel={() => setAddingToModule(null)}
+                          onSubmit={(video, title, isFreePreview) =>
+                            addLesson(modIndex, video, title, isFreePreview)
+                          }
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          className="add-lesson-trigger"
+                          onClick={() => setAddingToModule(modIndex)}
+                        >
+                          + Add lesson to “{mod.title}”
+                        </button>
+                      )}
+                    </div>
+                  ))
+                )}
+              </section>
+
+              <CourseSidebar
+                course={course}
+                analytics={analytics}
+                checks={checks}
+                publishReady={publishReady}
+                onPublish={() => changeStatus("published")}
+              />
+            </div>
           </>
         )}
       </main>

@@ -6,23 +6,14 @@ export interface IChatFile {
   originalName: string;
   mimeType: string;
   size: number;
-  url: string; // Cloudinary URL
-  publicId: string;
-  uploadedAt: Date;
-  extractedText?: string; // extracted text for LLM context
-}
-
-export interface IChatFileDocument extends Document {
-  sessionId: Types.ObjectId;
-  userId: Types.ObjectId;
-  originalName: string;
-  mimeType: string;
-  size: number;
   url: string;
   publicId: string;
   uploadedAt: Date;
-  extractedText?: string;
+  /** Extracted text for LLM context (null until an extractor is wired in). */
+  extractedText?: string | null;
 }
+
+export interface IChatFileDocument extends IChatFile, Document {}
 
 const chatFileSchema = new Schema<IChatFileDocument>(
   {
@@ -38,5 +29,7 @@ const chatFileSchema = new Schema<IChatFileDocument>(
   },
   { timestamps: true },
 );
+
+chatFileSchema.index({ sessionId: 1, publicId: 1 }, { unique: true });
 
 export const ChatFile = model<IChatFileDocument>("ChatFile", chatFileSchema);

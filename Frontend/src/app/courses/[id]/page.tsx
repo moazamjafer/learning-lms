@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/context/auth-context";
 import { apiFetch } from "@/lib/api";
 import { formatMoney, type CourseDetail, type EnrollmentItem, type LessonItem } from "@/lib/types";
@@ -19,23 +19,51 @@ function CourseDetailContent() {
   const [error, setError] = useState("");
   const [busyPlan, setBusyPlan] = useState<string | null>(null);
 
-  useEffect(() => {
-    apiFetch<{ course: CourseDetail }>(`/courses/${id}`)
-      .then((data) => setCourse(data.course))
-      .catch((err: Error) => setError(err.message));
+  const refreshCourse = useCallback(async () => {
+    try {
+      const data = await apiFetch<{ course: CourseDetail }>(`/courses/${id}`);
+      setCourse(data.course);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to load course");
+    }
   }, [id]);
 
   useEffect(() => {
-    if (!user) return;
-    apiFetch<{ enrollments: EnrollmentItem[] }>("/payments/my-enrollments")
-      .then((data) => {
-        const active = data.enrollments.some(
-          (e) => e.courseId?._id === id && e.status === "active",
-        );
-        setIsEnrolled(active);
-      })
-      .catch(() => {});
+    void refreshCourse();
+  }, [refreshCourse]);
+
+  const refreshEnrollments = useCallback(async () => {
+    if (!user) {
+      setIsEnrolled(false);
+      return;
+    }
+    try {
+      const data = await apiFetch<{ enrollments: EnrollmentItem[] }>("/payments/my-enrollments");
+      setIsEnrolled(
+        data.enrollments.some((enrollment) =>
+          enrollment.courseId?._id === id && enrollment.status === "active",
+        ),
+      );
+    } catch {
+      // Non-fatal: the course page still renders with locked lessons.
+    }
   }, [id, user]);
+
+  useEffect(() => {
+    void refreshEnrollments();
+  }, [refreshEnrollments]);
+
+  // Stripe webhooks can land a moment after the redirect back from checkout.
+  useEffect(() => {
+    if (searchParams.get("checkout") !== "success") return;
+    const timers = [2000, 6000].map((delay) =>
+      setTimeout(() => {
+        void refreshEnrollments();
+        void refreshCourse();
+      }, delay),
+    );
+    return () => timers.forEach(clearTimeout);
+  }, [searchParams, refreshEnrollments, refreshCourse]);
 
   const startCheckout = async (planType: "one_time" | "monthly") => {
     if (!user) {
@@ -72,8 +100,14 @@ function CourseDetailContent() {
   }
 
   const checkoutState = searchParams.get("checkout");
-  const teacherName = typeof course.teacherId === "object" ? course.teacherId.name : "Instructor";
-  const isOwner = typeof course.teacherId === "object" && user?.id === course.teacherId._id;
+  const teacherName =
+    course.teacherId && typeof course.teacherId === "object"
+      ? course.teacherId.name
+      : "Instructor";
+  const isOwner =
+    Boolean(course.teacherId) &&
+    typeof course.teacherId === "object" &&
+    user?.id === course.teacherId._id;
 
   return (
     <main className="container">
@@ -98,9 +132,14 @@ function CourseDetailContent() {
 
         <div className="row mt-3">
           {isEnrolled || isOwner ? (
-            <Link href={`/learn/${course._id}`} className="btn btn-accent">
-              Open Course Player
-            </Link>
+            <>
+              <Link href={`/learn/${course._id}`} className="btn btn-accent">
+                Open Course Player
+              </Link>
+              <Link href={`/chat?courseId=${course._id}`} className="btn btn-secondary">
+                Ask Lern
+              </Link>
+            </>
           ) : (
             <>
               {course.pricing.oneTimePriceCents ? (

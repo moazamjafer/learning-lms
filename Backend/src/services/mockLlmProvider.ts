@@ -13,11 +13,9 @@ export class MockLLMProvider implements LLMProvider {
   private toolAlreadyCalled = false;
 
   async chat(messages: LLMMessage[]): Promise<{ content: string }> {
-    const userText = messages
-      .filter((m) => m.role === "user")
-      .map((m) => m.content)
-      .join(" ")
-      .toLowerCase();
+    const userText = (
+      [...messages].reverse().find((m) => m.role === "user")?.content ?? ""
+    ).toLowerCase();
     const last = messages[messages.length - 1]?.content || "";
 
     if (userText.includes("hello") || userText.includes("hi")) {
@@ -64,11 +62,9 @@ export class MockLLMProvider implements LLMProvider {
       };
     }
 
-    const lastUserMsg = messages
-      .filter((m) => m.role === "user")
-      .map((m) => m.content)
-      .join(" ")
-      .toLowerCase();
+    const lastUserMsg = (
+      [...messages].reverse().find((m) => m.role === "user")?.content ?? ""
+    ).toLowerCase();
 
     if (
       lastUserMsg.includes("numerical") ||

@@ -7,11 +7,14 @@ import { Enrollment, type PlanType } from "../models/enrollment.model.js";
 import { LedgerEntry } from "../models/ledgerEntry.model.js";
 import { User } from "../models/user.model.js";
 
+let cachedStripeClient: Stripe | null = null;
+
 export function getStripeClient(): Stripe {
   if (!env.stripe.secretKey) {
     throw new AppError(500, "STRIPE_SECRET_KEY is not configured");
   }
-  return new Stripe(env.stripe.secretKey);
+  cachedStripeClient ??= new Stripe(env.stripe.secretKey);
+  return cachedStripeClient;
 }
 
 export class StripeService {
@@ -94,6 +97,10 @@ export class StripeService {
       cancel_url: `${env.frontendUrl}/courses/${courseId}?checkout=canceled`,
     });
 
+    if (!session.url) {
+      throw new AppError(502, "Stripe did not return a checkout URL");
+    }
+
     return { checkoutUrl: session.url, sessionId: session.id };
   }
 
@@ -114,7 +121,22 @@ export class StripeService {
     }
 
     const stripe = getStripeClient();
-    await stripe.subscriptions.cancel(enrollment.stripeSubscriptionId);
+    try {
+      await stripe.subscriptions.cancel(enrollment.stripeSubscriptionId);
+    } catch (err) {
+      // The subscription may already be gone on Stripe's side; local state still wins.
+      if ((err as { code?: string }).code !== "resource_missing") throw err;
+      console.warn("[stripe] Subscription already missing; marking enrollment canceled");
+    }
+
+    // Access ends as soon as the subscription is canceled. Persist that before the
+    // refund call so Stripe's charge.refunded webhook cannot double-decrement the count.
+    enrollment.status = "canceled";
+    await enrollment.save();
+    await Course.updateOne(
+      { _id: enrollment.courseId, enrolledCount: { $gt: 0 } },
+      { $inc: { enrolledCount: -1 } },
+    );
 
     let refundCents = 0;
     const start = enrollment.currentPeriodStart?.getTime();
@@ -131,16 +153,29 @@ export class StripeService {
       }
     }
 
+    let refundIssued = false;
     if (refundCents > 0 && enrollment.stripePaymentIntentId) {
-      await stripe.refunds.create({
-        payment_intent: enrollment.stripePaymentIntentId,
-        amount: refundCents,
-      });
+      try {
+        await stripe.refunds.create({
+          payment_intent: enrollment.stripePaymentIntentId,
+          amount: refundCents,
+        });
+        refundIssued = true;
+      } catch (err) {
+        console.error("[stripe] Pro-rata refund failed:", err);
+        throw new AppError(
+          502,
+          "Subscription canceled, but the pro-rata refund could not be issued. Please contact support.",
+        );
+      }
+    } else if (refundCents > 0) {
+      console.warn("[stripe] No payment intent on file; refund skipped for enrollment", enrollment._id.toString());
     }
 
-    enrollment.status = refundCents > 0 ? "refunded" : "canceled";
+    // Only mark "refunded" when money actually moved back to the student.
+    enrollment.status = refundIssued ? "refunded" : "canceled";
     await enrollment.save();
 
-    return { enrollment, proRataRefundCents: refundCents };
+    return { enrollment, proRataRefundCents: refundIssued ? refundCents : 0 };
   }
 }

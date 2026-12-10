@@ -19,9 +19,12 @@ function computeStats(
   validLessonIds: Set<string>,
 ) {
   const totalLessons = validLessonIds.size;
-  const completedCount = (completedLessonIds ?? []).filter((id) =>
-    validLessonIds.has(id.toString()),
-  ).length;
+  const completed = new Set(
+    (completedLessonIds ?? [])
+      .map((id) => id.toString())
+      .filter((id) => validLessonIds.has(id)),
+  );
+  const completedCount = completed.size;
   const completionPercent =
     totalLessons === 0 ? 0 : Math.round((completedCount / totalLessons) * 100);
   return { completedCount, totalLessons, completionPercent };
@@ -146,23 +149,25 @@ export class ProgressService {
       progressDocs.map((p) => [p.studentId.toString(), p]),
     );
 
-    const students = enrollments.map((enrollment) => {
-      const student = enrollment.studentId as unknown as {
-        _id: mongoose.Types.ObjectId;
-        name: string;
-        email: string;
-      };
-      const progress = progressMap.get(student._id.toString());
-      const stats = computeStats(progress?.completedLessonIds, validIds);
-      return {
-        studentId: student._id,
-        name: student.name,
-        email: student.email,
-        enrolledAt: enrollment.createdAt,
-        lastActivityAt: progress?.lastActivityAt ?? null,
-        ...stats,
-      };
-    });
+    const students = enrollments
+      .filter((enrollment) => Boolean(enrollment.studentId))
+      .map((enrollment) => {
+        const student = enrollment.studentId as unknown as {
+          _id: mongoose.Types.ObjectId;
+          name: string;
+          email: string;
+        };
+        const progress = progressMap.get(student._id.toString());
+        const stats = computeStats(progress?.completedLessonIds, validIds);
+        return {
+          studentId: student._id,
+          name: student.name,
+          email: student.email,
+          enrolledAt: enrollment.createdAt,
+          lastActivityAt: progress?.lastActivityAt ?? null,
+          ...stats,
+        };
+      });
 
     const averageCompletionPercent =
       students.length === 0

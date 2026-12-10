@@ -1,6 +1,9 @@
 node_modules
 .next
-.env.local
-dev.log
+.next-dev
+out
+coverage
 *.log
 tsconfig.tsbuildinfo
+.env
+.env.*

@@ -1,74 +1,86 @@
 import type { NextFunction, Request, Response } from "express";
-import { ChatFile } from "../models/chatFile.model.js";
-import { extractTextFromFile } from "../services/chatFile.service.js";
-import { apiFetch } from "../lib/api.js";
+import {
+  assertSessionOwner,
+  createUploadSignature,
+  listFilesForSession,
+  saveFileRecord,
+} from "../services/chatFile.service.js";
+
+interface SaveFileBody {
+  originalName?: string;
+  mimeType?: string;
+  size?: number;
+  url?: string;
+  publicId?: string;
+  extractedText?: unknown;
+}
 
 export class ChatFileController {
   static async uploadSignature(
-    req: Request,
+    req: Request<{ sessionId: string }>,
     res: Response,
     next: NextFunction,
   ): Promise<void> {
     try {
-      const { sessionId } = req.params as { sessionId: string };
-      // In a full implementation, we'd verify the session belongs to the user
-      // For now, return a signature for the frontend to use
-      const folder = `lms-chat/${req.user!.id}`;
-
-      // Return upload signature info - the frontend will use this with Cloudinary's
-      // unsigned upload API or signed upload
-      res.json({
-        folder,
-        timestamp: Math.floor(Date.now() / 1000),
-        cloudName: process.env.CLOUDINARY_CLOUD_NAME,
-        apiKey: process.env.CLOUDINARY_API_KEY,
-        // The frontend will call cloudinary.openUploadWidget or use the direct upload API
-        signature: "unsigned", // Placeholder - in production use signed URLs
-      });
+      const { sessionId } = req.params;
+      await assertSessionOwner(sessionId, req.user!.id);
+      res.json(createUploadSignature(req.user!.id, sessionId));
     } catch (err) {
       next(err);
     }
   }
 
-  static async listFiles(req: Request, res: Response, next: NextFunction): Promise<void> {
+  static async listFiles(
+    req: Request<{ sessionId: string }>,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
     try {
-      const { sessionId } = req.params as { sessionId: string };
-      const files = await ChatFile.listFiles(sessionId);
-      res.json(files);
+      const { sessionId } = req.params;
+      await assertSessionOwner(sessionId, req.user!.id);
+      const files = await listFilesForSession(sessionId);
+      res.json({ files });
     } catch (err) {
       next(err);
     }
   }
 
   static async saveFileRecord(
-    req: Request,
+    req: Request<{ sessionId: string }>,
     res: Response,
     next: NextFunction,
   ): Promise<void> {
     try {
-      const { sessionId, userId } = req.params as { sessionId: string; userId: string };
-      const { originalName, mimeType, size, url, publicId } = req.body as {
-        originalName: string;
-        mimeType: string;
-        size: number;
-        url: string;
-        publicId: string;
-      };
+      const { sessionId } = req.params;
+      const userId = req.user!.id;
+      await assertSessionOwner(sessionId, userId);
 
-      const file = await ChatFileController.saveFileRecordInner({
+      const body = req.body as SaveFileBody;
+      if (
+        !body.originalName ||
+        !body.mimeType ||
+        typeof body.size !== "number" ||
+        !body.url ||
+        !body.publicId
+      ) {
+        res.status(400).json({
+          error: "originalName, mimeType, size, url and publicId are required",
+        });
+        return;
+      }
+
+      const file = await saveFileRecord({
         sessionId,
         userId,
-        originalName,
-        mimeType,
-        size,
-        url,
-        publicId,
+        originalName: body.originalName,
+        mimeType: body.mimeType,
+        size: body.size,
+        url: body.url,
+        publicId: body.publicId,
+        extractedText: typeof body.extractedText === "string" ? body.extractedText : null,
       });
 
-      // TODO: Extract text from the file (OCR/PDF parsing) and update the record
-      // For now, we just store the file reference
-
-      res.json(file);
+      res.status(201).json({ file });
     } catch (err) {
       next(err);
     }

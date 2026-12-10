@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { RoleGuard } from "@/components/RoleGuard";
+import NewCourseDialog from "@/components/studio/NewCourseDialog";
 import { useAuth } from "@/context/auth-context";
 import { apiFetch } from "@/lib/api";
 import {
@@ -16,21 +17,22 @@ import {
 export default function TeacherStudioPage() {
   const { teacherStatus } = useAuth();
   const router = useRouter();
+
   const [courses, setCourses] = useState<CourseDetail[]>([]);
   const [overview, setOverview] = useState<TeacherAnalyticsOverview | null>(null);
   const [earnings, setEarnings] = useState<{
     summary: { netTeacherShareCents: number; pendingPayoutCents: number };
     entries: LedgerEntryItem[];
   } | null>(null);
-
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [oneTimeUsd, setOneTimeUsd] = useState("49");
-  const [monthlyUsd, setMonthlyUsd] = useState("15");
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [dialogOpen, setDialogOpen] = useState(false);
 
   const loadTeacherData = useCallback(async () => {
-    if (teacherStatus !== "approved") return;
+    if (teacherStatus !== "approved") {
+      setLoading(false);
+      return;
+    }
     try {
       const [cRes, oRes, eRes] = await Promise.all([
         apiFetch<{ courses: CourseDetail[] }>("/courses/mine"),
@@ -45,6 +47,8 @@ export default function TeacherStudioPage() {
       setEarnings(eRes);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load studio");
+    } finally {
+      setLoading(false);
     }
   }, [teacherStatus]);
 
@@ -52,112 +56,156 @@ export default function TeacherStudioPage() {
     void loadTeacherData();
   }, [loadTeacherData]);
 
-  const createCourse = async (e: FormEvent) => {
-    e.preventDefault();
-    setError("");
-    try {
-      const oneTime = oneTimeUsd ? Math.round(Number(oneTimeUsd) * 100) : null;
-      const monthly = monthlyUsd ? Math.round(Number(monthlyUsd) * 100) : null;
-      const res = await apiFetch<{ course: CourseDetail }>("/courses", {
-        method: "POST",
-        body: JSON.stringify({
-          title,
-          description,
-          pricing: { oneTimePriceCents: oneTime, monthlyPriceCents: monthly },
-        }),
-      });
-      router.push(`/teacher/courses/${res.course._id}`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create course");
-    }
-  };
+  const metrics = [
+    { k: "Courses", v: overview?.overall.totalCourses ?? 0, f: "authored" },
+    { k: "Students", v: overview?.overall.totalActiveStudents ?? 0, f: "active" },
+    {
+      k: "Avg completion",
+      v: `${overview?.overall.overallAverageCompletionPercent ?? 0}%`,
+      f: "all courses",
+    },
+    { k: "Earned", v: formatMoney(earnings?.summary.netTeacherShareCents), f: "net share" },
+    { k: "Pending", v: formatMoney(earnings?.summary.pendingPayoutCents), f: "to release" },
+  ];
 
   return (
     <RoleGuard role="teacher">
       <main className="container">
-        <h1>Teacher Studio</h1>
+        <header className="studio-head">
+          <div>
+            <div className="eyebrow">Studio</div>
+            <h1 style={{ marginTop: "0.65rem" }}>Your courses</h1>
+            <p>
+              Build lessons, publish when you&apos;re ready, and watch students move through your
+              material.
+            </p>
+          </div>
+          {teacherStatus === "approved" && (
+            <button className="btn" onClick={() => setDialogOpen(true)}>
+              + New course
+            </button>
+          )}
+        </header>
 
         {teacherStatus === "pending" && (
-          <div className="alert mt-2">
-            Your Teacher account is <strong>pending Admin approval</strong>. Once approved, you can upload and publish courses directly to Stripe.
+          <div className="alert" style={{ marginTop: "1.5rem" }}>
+            Your teacher account is <strong>pending admin approval</strong>. You can build courses
+            now; publishing unlocks once approved.
           </div>
         )}
         {teacherStatus === "banned" && (
-          <div className="alert alert-error mt-2">
-            Your Teacher account has been <strong>banned</strong> by Admin. Existing paid Students retain access to their courses, but uploading/publishing is disabled.
+          <div className="alert alert-error" style={{ marginTop: "1.5rem" }}>
+            Your teacher account is <strong>banned</strong>. Existing students keep access, but
+            publishing and uploads are disabled.
           </div>
         )}
-        {error && <div className="alert alert-error mt-2">{error}</div>}
+        {error && (
+          <div className="alert alert-error" style={{ marginTop: "1.5rem" }}>
+            {error}
+          </div>
+        )}
 
         {teacherStatus === "approved" && (
           <>
-            <section className="grid grid-4 mt-3">
-              <div className="card">
-                <span className="muted">My Courses</span>
-                <div className="stat-num mt-1">{overview?.overall.totalCourses ?? 0}</div>
-              </div>
-              <div className="card">
-                <span className="muted">Active Students</span>
-                <div className="stat-num mt-1">{overview?.overall.totalActiveStudents ?? 0}</div>
-              </div>
-              <div className="card">
-                <span className="muted">Mixed Avg Progress</span>
-                <div className="stat-num mt-1">{overview?.overall.overallAverageCompletionPercent ?? 0}%</div>
-              </div>
-              <div className="card">
-                <span className="muted">Pending Payout</span>
-                <div className="stat-num mt-1">{formatMoney(earnings?.summary.pendingPayoutCents)}</div>
-              </div>
+            <section className="metric-strip" aria-label="Studio metrics">
+              {metrics.map((metric) => (
+                <div key={metric.k} className="metric">
+                  <span className="k">{metric.k}</span>
+                  <span className="v">{metric.v}</span>
+                  <span className="f">{metric.f}</span>
+                </div>
+              ))}
             </section>
 
-            <section className="grid grid-2 mt-3" style={{ alignItems: "start" }}>
-              <form onSubmit={createCourse} className="card">
-                <h2>Create New Course</h2>
-                <div className="field mt-2">
-                  <label className="label">Course Title</label>
-                  <input className="input" required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Full-Stack System Design" />
-                </div>
-                <div className="field">
-                  <label className="label">Description</label>
-                  <textarea className="textarea" rows={3} required value={description} onChange={(e) => setDescription(e.target.value)} />
-                </div>
-                <div className="grid grid-2">
-                  <div className="field">
-                    <label className="label">One-Time Price (USD)</label>
-                    <input type="number" min="0" step="1" className="input" value={oneTimeUsd} onChange={(e) => setOneTimeUsd(e.target.value)} />
-                  </div>
-                  <div className="field">
-                    <label className="label">Monthly Price (USD)</label>
-                    <input type="number" min="0" step="1" className="input" value={monthlyUsd} onChange={(e) => setMonthlyUsd(e.target.value)} />
-                  </div>
-                </div>
-                <button type="submit" className="btn">Create Draft &amp; Add Lessons</button>
-              </form>
+            {loading ? (
+              <div className="studio-list">
+                {[0, 1].map((row) => (
+                  <div key={row} className="index-skeleton-row" style={{ height: 92 }} />
+                ))}
+              </div>
+            ) : courses.length === 0 ? (
+              <div className="empty-state">
+                <h3>No courses yet</h3>
+                <p>
+                  Your first course is a title, a price, and a few lessons. You can change
+                  everything later.
+                </p>
+                <button className="btn" onClick={() => setDialogOpen(true)}>
+                  Create your first course
+                </button>
+              </div>
+            ) : (
+              <div className="studio-list">
+                {courses.map((course) => {
+                  const stats = overview?.courses.find((o) => o.courseId === course._id);
+                  const percent = stats?.averageCompletionPercent ?? 0;
+                  const lessonCount = course.modules.reduce(
+                    (sum, mod) => sum + mod.lessons.length,
+                    0,
+                  );
 
-              <div className="card">
-                <h2>My Courses ({courses.length})</h2>
-                <div className="grid mt-2" style={{ gap: "0.75rem" }}>
-                  {courses.map((c) => {
-                    const stats = overview?.courses.find((o) => o.courseId === c._id);
-                    return (
-                      <div key={c._id} className="between" style={{ padding: "0.8rem", borderRadius: 10, background: "var(--bg-elevated)" }}>
-                        <div>
-                          <strong>{c.title}</strong>
-                          <div className="muted" style={{ fontSize: "0.82rem" }}>
-                            {c.status} · {c.enrolledCount} enrolled · Avg {stats?.averageCompletionPercent ?? 0}%
-                          </div>
+                  return (
+                    <article key={course._id} className={`studio-course is-${course.status}`}>
+                      <div className="studio-course-bar" aria-hidden="true" />
+                      <div className="studio-course-body">
+                        <div className="studio-course-top">
+                          <span className={`status-dot is-${course.status}`}>{course.status}</span>
+                          <span className="studio-course-title">{course.title}</span>
                         </div>
-                        <Link href={`/teacher/courses/${c._id}`} className="btn btn-secondary btn-sm">
-                          Manage
+
+                        {course.description && (
+                          <span className="studio-course-desc">{course.description}</span>
+                        )}
+
+                        <div className="studio-course-meta">
+                          <span>
+                            <strong>{course.enrolledCount}</strong> enrolled
+                          </span>
+                          <span>
+                            <strong>{lessonCount}</strong> lessons
+                          </span>
+                          <span>
+                            <strong>{formatMoney(course.pricing?.oneTimePriceCents)}</strong>{" "}
+                            one-time
+                          </span>
+                          {course.pricing?.monthlyPriceCents ? (
+                            <span>
+                              <strong>{formatMoney(course.pricing.monthlyPriceCents)}</strong>/mo
+                            </span>
+                          ) : null}
+                        </div>
+
+                        {lessonCount > 0 && (
+                          <div className="progress-track" style={{ maxWidth: 300 }}>
+                            <div className="progress-fill" style={{ width: `${percent}%` }} />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="studio-course-actions">
+                        <Link
+                          href={`/teacher/courses/${course._id}`}
+                          className="btn btn-secondary btn-sm"
+                        >
+                          Edit
                         </Link>
                       </div>
-                    );
-                  })}
-                </div>
+                    </article>
+                  );
+                })}
               </div>
-            </section>
+            )}
           </>
         )}
+
+        <NewCourseDialog
+          open={dialogOpen}
+          onClose={() => setDialogOpen(false)}
+          onCreated={(courseId) => {
+            setDialogOpen(false);
+            router.push(`/teacher/courses/${courseId}`);
+          }}
+        />
       </main>
     </RoleGuard>
   );

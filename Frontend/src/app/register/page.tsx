@@ -71,7 +71,7 @@ export default function RegisterPage() {
 
           <div className="field">
             <label className="label">Password</label>
-            <input type="password" className="input" required minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} />
+            <input type="password" className="input" required minLength={8} maxLength={128} value={password} onChange={(e) => setPassword(e.target.value)} />
           </div>
 
           {role === "teacher" && (

@@ -1,79 +1,96 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/context/auth-context";
+
+function initials(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
+}
 
 export function Navbar() {
   const { user, teacherStatus, logout } = useAuth();
   const router = useRouter();
+  const pathname = usePathname();
 
   const handleLogout = () => {
     logout();
     router.push("/");
   };
 
+  const isActive = (href: string) =>
+    href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
+
+  const links: Array<{ href: string; label: string; suffix?: React.ReactNode }> = [
+    { href: "/", label: "Catalog" },
+  ];
+
+  if (user) links.push({ href: "/student", label: "My Learning" });
+  if (user) links.push({ href: "/chat", label: "Lern" });
+
+  if (user?.roles.includes("teacher")) {
+    links.push({
+      href: "/teacher",
+      label: "Studio",
+      suffix: teacherStatus === "pending" ? <span className="badge badge-warn">Pending</span> : null,
+    });
+  }
+  if (user?.roles.includes("admin")) links.push({ href: "/admin", label: "Admin" });
+
   return (
     <header className="nav">
       <div className="nav-inner">
-        <Link href="/" className="brand">
-          <span className="badge badge-primary" style={{ boxShadow: "0 0 14px rgba(99, 102, 241, 0.45)" }}>
-            LMS
+        <Link href="/" className="brand" aria-label="Lern home">
+          <span className="brand-mark">L</span>
+          <span style={{ display: "flex", flexDirection: "column", lineHeight: 1.1 }}>
+            Lern
+            <span className="brand-sub">Atelier</span>
           </span>
-          <span className="gradient-title">Learning Academy</span>
         </Link>
 
-        <nav className="nav-links">
-          <Link href="/" className="nav-link">
-            Catalog
-          </Link>
-
-          {user && (
-            <Link href="/student" className="nav-link">
-              My Learning
+        <nav className="nav-links" aria-label="Primary">
+          {links.map((link) => (
+            <Link
+              key={link.href}
+              href={link.href}
+              className={`nav-link ${isActive(link.href) ? "is-active" : ""}`}
+              aria-current={isActive(link.href) ? "page" : undefined}
+            >
+              {link.label}
+              {link.suffix}
             </Link>
-          )}
+          ))}
+        </nav>
 
-          {user?.roles.includes("teacher") && (
-            <Link href="/teacher" className="nav-link">
-              Teacher Studio
-              {teacherStatus === "pending" && (
-                <span className="badge badge-warn" style={{ marginLeft: 6 }}>
-                  Pending
+        <div className="nav-right">
+          {user ? (
+            <>
+              <span className="avatar-chip">
+                <span className="avatar">{initials(user.name)}</span>
+                <span className="lern-ellipsis" style={{ maxWidth: 120 }}>
+                  {user.name}
                 </span>
-              )}
-              {teacherStatus === "banned" && (
-                <span className="badge badge-danger" style={{ marginLeft: 6 }}>
-                  Banned
-                </span>
-              )}
-            </Link>
-          )}
-
-          {user?.roles.includes("admin") && (
-            <Link href="/admin" className="nav-link">
-              Admin
-            </Link>
-          )}
-
-          {!user ? (
-            <div className="row">
-              <Link href="/login" className="btn btn-secondary btn-sm">
+              </span>
+              <button onClick={handleLogout} className="btn btn-ghost btn-sm">
+                Sign out
+              </button>
+            </>
+          ) : (
+            <>
+              <Link href="/login" className="btn btn-ghost btn-sm">
                 Log in
               </Link>
               <Link href="/register" className="btn btn-sm">
-                Sign up
+                Get started
               </Link>
-            </div>
-          ) : (
-            <div className="row">
-              <span className="muted">{user.name}</span>
-              <button onClick={handleLogout} className="btn btn-secondary btn-sm">
-                Logout
-              </button>
-            </div>
+            </>
           )}
-        </nav>
+        </div>
       </div>
     </header>
   );

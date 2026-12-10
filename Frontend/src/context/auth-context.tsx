@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { apiFetch, getStoredToken, setStoredToken } from "@/lib/api";
+import { ApiError, apiFetch, getStoredToken, setStoredToken } from "@/lib/api";
 import type { AuthUser, TeacherStatus } from "@/lib/types";
 
 interface AuthContextValue {
@@ -51,8 +51,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const data = await apiFetch<{ user: AuthUser }>("/auth/me");
       setUser(normalizeUser(data.user));
-    } catch {
-      setStoredToken(null);
+    } catch (err) {
+      // Only a rejected token should log the user out; a network/5xx blip should not.
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        setStoredToken(null);
+      }
       setUser(null);
     } finally {
       setLoading(false);

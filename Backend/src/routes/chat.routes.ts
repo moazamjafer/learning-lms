@@ -1,16 +1,30 @@
 import { Router } from "express";
 import { ChatController } from "../controllers/chat.controller.js";
+import { ChatFileController } from "../controllers/chatFile.controller.js";
+import { env } from "../config/env.js";
 import { requireAuth } from "../middleware/auth.js";
+import { rateLimit } from "../middleware/rateLimit.js";
 
 export const chatRouter = Router();
 
 // All chat routes require a logged-in user.
 chatRouter.use(requireAuth);
 
+// Hard cost guard: one model call per send (plus up to LLM_MAX_AGENT_STEPS per
+// agent turn), so limit how often a single user can trigger them.
+const messageLimiter = rateLimit({
+  windowMs: 60_000,
+  max: env.llm.requestsPerMinute,
+  keyPrefix: "chat-msg",
+});
+
 chatRouter.post("/sessions", ChatController.createSession);
+chatRouter.get("/courses", ChatController.listCourses);
+// Cross-course conversation list — must stay above "/sessions/:courseId".
+chatRouter.get("/sessions", ChatController.listAllSessions);
 chatRouter.get("/sessions/:courseId", ChatController.listSessions);
 chatRouter.get("/sessions/:sessionId/messages", ChatController.getMessages);
-chatRouter.post("/sessions/:sessionId/messages", ChatController.sendMessage);
+chatRouter.post("/sessions/:sessionId/messages", messageLimiter, ChatController.sendMessage);
 
 // === FILE UPLOAD ENDPOINTS ===
 // Generate upload signature for a file (frontend performs the actual upload)

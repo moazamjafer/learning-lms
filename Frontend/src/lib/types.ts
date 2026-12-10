@@ -40,6 +40,8 @@ export interface LessonItem {
   description?: string;
   videoUrl?: string;
   videoPublicId?: string;
+  /** The lesson has a stored video; request a signed URL from /api/playback. */
+  hasVideo?: boolean;
   durationSeconds?: number;
   isFreePreview: boolean;
   isLocked?: boolean;
@@ -130,6 +132,12 @@ export interface LedgerEntryItem {
 }
 
 export function formatMoney(cents?: number | null): string {
-  if (!cents) return "$0";
-  return `$${(cents / 100).toFixed(cents % 100 === 0 ? 0 : 2)}`;
+  const value = (cents ?? 0) / 100;
+  const hasFraction = !Number.isInteger(value);
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: hasFraction ? 2 : 0,
+    maximumFractionDigits: hasFraction ? 2 : 0,
+  }).format(value);
 }

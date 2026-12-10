@@ -1,4 +1,4 @@
-import { LLMProvider, LLMMessage, ToolDefinition, ToolCall, AgentStep } from "./aiProvider.js";
+import type { AgentStep, LLMMessage, LLMProvider, ToolCall, ToolDefinition } from "./aiProvider.js";
 
 /**
  * ReAct (Reason + Act) agent loop.
@@ -23,6 +23,7 @@ export async function runAgent({
   provider,
   systemPrompt,
   userMessage,
+  history = [],
   tools,
   executeTool,
   context,
@@ -31,6 +32,8 @@ export async function runAgent({
   provider: LLMProvider;
   systemPrompt: string;
   userMessage: string;
+  /** Prior conversation turns, oldest first. */
+  history?: LLMMessage[];
   tools: ToolDefinition[];
   executeTool: ToolExecutor;
   context?: AgentContext;
@@ -38,6 +41,7 @@ export async function runAgent({
 }): Promise<{ steps: AgentStep[]; finalContent: string }> {
   const messages: LLMMessage[] = [
     { role: "system", content: systemPrompt },
+    ...history,
     { role: "user", content: userMessage },
   ];
 
@@ -46,27 +50,24 @@ export async function runAgent({
   for (let i = 0; i < maxIterations; i++) {
     const response = await provider.agentCall(messages, tools);
 
-    // Record the LLM's reasoning
-    if (response.reasoning) {
-      steps.push({ type: "reasoning", content: response.reasoning });
-    }
-
-    // No tool call → the LLM has a final answer
     if (!response.toolCall) {
-      steps.push({ type: "reasoning", content: response.content || "I'm not sure how to help with that." });
-      messages.push({ role: "assistant", content: response.content || "" });
+      if (response.reasoning && response.reasoning !== response.content) {
+        steps.push({ type: "reasoning", content: response.reasoning });
+      }
       return { steps, finalContent: response.content || "I couldn't complete that task." };
     }
 
-    // Record the tool call
+    if (response.reasoning) {
+      steps.push({ type: "reasoning", content: response.reasoning });
+    }
     steps.push({ type: "tool_call", toolCall: response.toolCall });
+
     messages.push({
       role: "assistant",
       content: response.content || "",
-      toolCallId: response.toolCall.id,
-    } as unknown as LLMMessage);
+      toolCalls: [response.toolCall],
+    });
 
-    // Execute the tool
     let result = "";
     try {
       result = await executeTool(response.toolCall, context ?? {});
@@ -74,13 +75,12 @@ export async function runAgent({
       result = `Tool error: ${err instanceof Error ? err.message : String(err)}`;
     }
 
-    // Record the tool result and feed it back to the LLM
     steps.push({ type: "tool_result", toolCall: response.toolCall, result });
     messages.push({
       role: "tool",
       content: result,
       toolCallId: response.toolCall.id,
-    } as unknown as LLMMessage);
+    });
   }
 
   return {

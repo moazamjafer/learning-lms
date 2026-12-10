@@ -32,6 +32,13 @@ export default function StudentDashboardPage() {
   }, [loadData]);
 
   const cancelMonthly = async (enrollmentId: string) => {
+    if (
+      !window.confirm(
+        "Cancel your monthly subscription now? You will lose access immediately and receive a pro-rata refund for the unused time.",
+      )
+    ) {
+      return;
+    }
     setError("");
     setMessage("");
     try {
@@ -58,101 +65,147 @@ export default function StudentDashboardPage() {
       });
       setStoredToken(res.token);
       await refreshUser();
-      setMessage("Teacher application submitted! Waiting for Admin approval.");
+      setMessage("Teacher application submitted! Waiting for admin approval.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Application failed");
     }
   };
 
+  const overall = summary?.overall;
+
   return (
     <RoleGuard role="student">
       <main className="container">
-        <div className="between">
-          <div>
-            <h1>My Learning</h1>
-            <p className="muted mt-1">Track your individual courses and overall completion progress.</p>
+        <section className="portal-hero">
+          <div className="eyebrow">My learning</div>
+          <h1 style={{ marginTop: "0.8rem", fontSize: "clamp(2rem, 4vw, 2.9rem)" }}>
+            Welcome back{user ? `, ${user.name.split(" ")[0]}` : ""}.
+          </h1>
+          <p className="muted mt-1" style={{ maxWidth: 520 }}>
+            Your courses, progress, and tutor in one place. Pick up exactly where you stopped.
+          </p>
+
+          <div className="portal-metrics">
+            <div className="portal-metric">
+              <div className="k">Enrolled</div>
+              <div className="v">{overall?.totalCourses ?? 0}</div>
+            </div>
+            <div className="portal-metric">
+              <div className="k">Completed</div>
+              <div className="v">{overall?.completedCourses ?? 0}</div>
+            </div>
+            <div className="portal-metric">
+              <div className="k">Overall progress</div>
+              <div className="v">{overall?.overallCompletionPercent ?? 0}%</div>
+            </div>
           </div>
+
+          {overall && (
+            <div className="progress-track" style={{ marginTop: "1.5rem", maxWidth: 380 }}>
+              <div
+                className="progress-fill"
+                style={{ width: `${overall.overallCompletionPercent}%` }}
+              />
+            </div>
+          )}
+
           {user && !user.roles.includes("teacher") && (
-            <button onClick={applyAsTeacher} className="btn btn-secondary btn-sm">
-              Apply to Become a Teacher
+            <button
+              onClick={applyAsTeacher}
+              className="btn btn-secondary btn-sm"
+              style={{ marginTop: "1.5rem" }}
+            >
+              Apply to teach →
             </button>
           )}
-        </div>
+        </section>
 
-        {error && <div className="alert alert-error mt-2">{error}</div>}
-        {message && <div className="alert alert-success mt-2">{message}</div>}
-
-        {summary && (
-          <section className="grid grid-3 mt-3">
-            <div className="card">
-              <span className="muted">Enrolled Courses</span>
-              <div className="stat-num mt-1">{summary.overall.totalCourses}</div>
-            </div>
-            <div className="card">
-              <span className="muted">Completed Courses</span>
-              <div className="stat-num mt-1">{summary.overall.completedCourses}</div>
-            </div>
-            <div className="card">
-              <div className="between">
-                <span className="muted">Overall Progress</span>
-                <strong>{summary.overall.overallCompletionPercent}%</strong>
-              </div>
-              <div className="progress-track mt-2">
-                <div
-                  className="progress-fill"
-                  style={{ width: `${summary.overall.overallCompletionPercent}%` }}
-                />
-              </div>
-            </div>
-          </section>
+        {error && (
+          <div className="alert alert-error" style={{ marginTop: "1.25rem" }}>
+            {error}
+          </div>
+        )}
+        {message && (
+          <div className="alert alert-success" style={{ marginTop: "1.25rem" }}>
+            {message}
+          </div>
         )}
 
-        <section className="mt-3">
-          <h2 style={{ marginBottom: "0.85rem" }}>Your Courses</h2>
+        <section style={{ marginTop: "2.25rem" }}>
+          <div className="between" style={{ marginBottom: "1rem" }}>
+            <h2>Your courses</h2>
+            <Link href="/" className="btn btn-ghost btn-sm">
+              Browse catalog →
+            </Link>
+          </div>
+
           {!summary ? (
-            <div className="card">Loading...</div>
+            <div className="card">Loading your courses…</div>
           ) : summary.courses.length === 0 ? (
-            <div className="card">
-              <p className="muted">You are not enrolled in any active courses yet.</p>
-              <Link href="/" className="btn mt-2">
-                Browse Catalog
+            <div className="card" style={{ textAlign: "center", padding: "3rem 1.5rem" }}>
+              <h3 style={{ marginBottom: "0.4rem" }}>Nothing here yet</h3>
+              <p className="muted" style={{ marginBottom: "1.25rem" }}>
+                Enrol in a course to start learning with Lern.
+              </p>
+              <Link href="/" className="btn">
+                Browse the catalog
               </Link>
             </div>
           ) : (
             <div className="grid grid-2">
-              {summary.courses.map((item) => {
-                const matchingEnrollment = enrollments.find(
+              {summary.courses.map((item, index) => {
+                const enrollment = enrollments.find(
                   (e) => e.courseId?._id === item.courseId && e.status === "active",
                 );
+                const done = item.completionPercent >= 100;
                 return (
-                  <div key={item.courseId} className="card">
-                    <div className="between">
-                      <h3>{item.title}</h3>
-                      <span className="badge badge-primary">{item.completionPercent}%</span>
-                    </div>
-                    <p className="muted mt-1">
-                      {item.completedCount} / {item.totalLessons} lessons completed
-                    </p>
-                    <div className="progress-track mt-2">
-                      <div
-                        className="progress-fill"
-                        style={{ width: `${item.completionPercent}%` }}
-                      />
-                    </div>
-                    <div className="row mt-3">
-                      <Link href={`/learn/${item.courseId}`} className="btn btn-sm">
-                        Continue Learning
-                      </Link>
-                      {matchingEnrollment?.planType === "monthly" && (
-                        <button
-                          onClick={() => cancelMonthly(matchingEnrollment._id)}
-                          className="btn btn-danger btn-sm"
+                  <article key={item.courseId} className="ticket">
+                    <div className="ticket-spine">{String(index + 1).padStart(2, "0")}</div>
+                    <div className="ticket-body">
+                      <div className="between" style={{ flexWrap: "nowrap" }}>
+                        <h3 style={{ minWidth: 0 }} className="lern-ellipsis">
+                          {item.title}
+                        </h3>
+                        <span className={`badge ${done ? "badge-success" : "badge-primary"}`}>
+                          {item.completionPercent}%
+                        </span>
+                      </div>
+
+                      <div className="list-meta">
+                        <span>
+                          {item.completedCount} of {item.totalLessons} lessons
+                        </span>
+                        {enrollment?.planType === "monthly" && <span>monthly</span>}
+                      </div>
+
+                      <div className="progress-track">
+                        <div
+                          className="progress-fill"
+                          style={{ width: `${item.completionPercent}%` }}
+                        />
+                      </div>
+
+                      <div className="row" style={{ gap: "0.45rem", marginTop: "0.35rem" }}>
+                        <Link href={`/learn/${item.courseId}`} className="btn btn-sm">
+                          {done ? "Review" : item.completedCount > 0 ? "Continue" : "Start"}
+                        </Link>
+                        <Link
+                          href={`/chat?courseId=${item.courseId}`}
+                          className="btn btn-secondary btn-sm"
                         >
-                          Cancel Monthly (Pro-rata Refund)
-                        </button>
-                      )}
+                          Ask Lern
+                        </Link>
+                        {enrollment?.planType === "monthly" && (
+                          <button
+                            onClick={() => cancelMonthly(enrollment._id)}
+                            className="btn btn-danger btn-sm"
+                          >
+                            Cancel plan
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
+                  </article>
                 );
               })}
             </div>

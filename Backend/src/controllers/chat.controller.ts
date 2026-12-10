@@ -1,5 +1,12 @@
 import type { NextFunction, Request, Response } from "express";
-import { LLMService } from "../services/llmService.js";
+import { LLMService, type ChatMode } from "../services/llmService.js";
+
+const MAX_MESSAGE_LENGTH = 8000;
+
+function parseMode(value: unknown): ChatMode | null {
+  if (value === undefined) return "chat";
+  return value === "chat" || value === "agent" ? value : null;
+}
 
 export class ChatController {
   static async createSession(
@@ -10,18 +17,19 @@ export class ChatController {
     try {
       const { courseId, mode } = req.body as {
         courseId?: string;
-        mode?: "chat" | "agent";
+        mode?: unknown;
       };
       if (!courseId) {
         res.status(400).json({ error: "courseId is required" });
         return;
       }
+      const parsedMode = parseMode(mode);
+      if (!parsedMode) {
+        res.status(400).json({ error: "mode must be 'chat' or 'agent'" });
+        return;
+      }
 
-      const session = await LLMService.createSession(
-        req.user!.id,
-        courseId,
-        mode ?? "chat",
-      );
+      const session = await LLMService.createSession(req.user!, courseId, parsedMode);
       res.status(201).json({ session });
     } catch (err) {
       next(err);
@@ -39,6 +47,24 @@ export class ChatController {
         req.params.courseId,
       );
       res.json({ sessions });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async listAllSessions(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const sessions = await LLMService.listAllSessions(req.user!.id);
+      res.json({ sessions });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async listCourses(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const courses = await LLMService.listAccessibleCourses(req.user!);
+      res.json({ courses });
     } catch (err) {
       next(err);
     }
@@ -66,20 +92,31 @@ export class ChatController {
     next: NextFunction,
   ): Promise<void> {
     try {
-      const { content, mode } = req.body as {
-        content?: string;
-        mode?: "chat" | "agent";
+      const { content, mode, fileIds } = req.body as {
+        content?: unknown;
+        mode?: unknown;
+        fileIds?: unknown;
       };
-      if (!content) {
+      if (typeof content !== "string" || !content.trim()) {
         res.status(400).json({ error: "content is required" });
+        return;
+      }
+      if (content.length > MAX_MESSAGE_LENGTH) {
+        res.status(400).json({ error: `content must be at most ${MAX_MESSAGE_LENGTH} characters` });
+        return;
+      }
+      const parsedMode = parseMode(mode);
+      if (!parsedMode) {
+        res.status(400).json({ error: "mode must be 'chat' or 'agent'" });
         return;
       }
 
       const result = await LLMService.sendMessage({
         sessionId: req.params.sessionId,
-        userId: req.user!.id,
-        content,
-        mode: mode ?? "chat",
+        viewer: req.user!,
+        content: content.trim(),
+        mode: parsedMode,
+        fileIds: Array.isArray(fileIds) ? fileIds.filter((id): id is string => typeof id === "string") : [],
       });
       res.json(result);
     } catch (err) {

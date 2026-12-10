@@ -7,8 +7,31 @@ import { StripeEvent } from "../models/stripeEvent.model.js";
 import { LedgerService } from "./ledger.service.js";
 import { getStripeClient } from "./stripe.service.js";
 
+interface CheckoutMetadata {
+  studentId: string;
+  courseId: string;
+  teacherId: string;
+  planType: PlanType;
+}
+
 function isDuplicateKeyError(err: unknown): boolean {
   return typeof err === "object" && err !== null && (err as { code?: number }).code === 11000;
+}
+
+function parseMetadata(metadata: Stripe.Metadata | null | undefined): CheckoutMetadata | null {
+  if (!metadata?.studentId || !metadata.courseId || !metadata.teacherId) return null;
+  if (metadata.planType !== "one_time" && metadata.planType !== "monthly") return null;
+  return {
+    studentId: metadata.studentId,
+    courseId: metadata.courseId,
+    teacherId: metadata.teacherId,
+    planType: metadata.planType,
+  };
+}
+
+function objectIdOf(value: string | { id: string } | null | undefined): string | undefined {
+  if (!value) return undefined;
+  return typeof value === "string" ? value : value.id;
 }
 
 export class StripeWebhookService {
@@ -34,65 +57,117 @@ export class StripeWebhookService {
       throw err;
     }
 
-    switch (event.type) {
-      case "checkout.session.completed":
-        await this.onCheckoutCompleted(event.data.object as Stripe.Checkout.Session);
-        break;
-      case "invoice.paid":
-        await this.onInvoicePaid(stripe, event.data.object as Stripe.Invoice);
-        break;
-      case "customer.subscription.deleted":
-        await this.onSubscriptionDeleted(event.data.object as Stripe.Subscription);
-        break;
-      case "charge.refunded":
-        await this.onChargeRefunded(event.data.object as Stripe.Charge);
-        break;
+    try {
+      switch (event.type) {
+        case "checkout.session.completed":
+          await this.onCheckoutCompleted(event.data.object as Stripe.Checkout.Session);
+          break;
+        case "invoice.paid":
+          await this.onInvoicePaid(stripe, event.data.object as Stripe.Invoice);
+          break;
+        case "customer.subscription.deleted":
+          await this.onSubscriptionDeleted(event.data.object as Stripe.Subscription);
+          break;
+        case "charge.refunded":
+          await this.onChargeRefunded(event.data.object as Stripe.Charge);
+          break;
+      }
+    } catch (err) {
+      // The marker must only survive successful processing; otherwise Stripe's retry
+      // would be answered with "duplicate" and the event would be lost forever.
+      await StripeEvent.deleteOne({ eventId: event.id }).catch(() => undefined);
+      throw err;
     }
 
     return { received: true, duplicate: false };
   }
 
-  private static async onCheckoutCompleted(session: Stripe.Checkout.Session) {
-    const meta = session.metadata;
-    if (!meta?.studentId || !meta?.courseId || !meta?.teacherId || !meta?.planType) {
-      return;
+  /**
+   * Marks a student active for a course and keeps `enrolledCount` in sync.
+   * Only transitions into "active" count as a new enrollment.
+   */
+  private static async activateEnrollment(
+    studentId: string,
+    courseId: string,
+    planType: PlanType,
+    fields: Record<string, unknown>,
+    preserveRefunded = false,
+  ) {
+    const existing = await Enrollment.findOne({ studentId, courseId }).select("status");
+
+    if (!existing) {
+      const created = await Enrollment.create({
+        studentId,
+        courseId,
+        planType,
+        status: "active",
+        ...fields,
+      });
+      await Course.updateOne({ _id: courseId }, { $inc: { enrolledCount: 1 } });
+      return created;
     }
 
-    const existing = await Enrollment.findOne({
-      studentId: meta.studentId,
-      courseId: meta.courseId,
-    });
-    const wasAlreadyActive = existing?.status === "active";
+    const wasActive = existing.status === "active";
+    const nextStatus =
+      preserveRefunded && existing.status === "refunded" ? "refunded" : "active";
 
-    const now = new Date();
-    const thirtyDaysLater = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
-
-    const enrollment = await Enrollment.findOneAndUpdate(
-      { studentId: meta.studentId, courseId: meta.courseId },
-      {
-        studentId: meta.studentId,
-        courseId: meta.courseId,
-        planType: meta.planType as PlanType,
-        status: "active",
-        stripeCustomerId: typeof session.customer === "string" ? session.customer : undefined,
-        stripeSubscriptionId:
-          typeof session.subscription === "string" ? session.subscription : undefined,
-        stripeSessionId: session.id,
-        stripePaymentIntentId:
-          typeof session.payment_intent === "string" ? session.payment_intent : undefined,
-        ...(meta.planType === "monthly"
-          ? { currentPeriodStart: now, currentPeriodEnd: thirtyDaysLater }
-          : {}),
-      },
-      { upsert: true, new: true },
+    const enrollment = await Enrollment.findByIdAndUpdate(
+      existing._id,
+      { $set: { planType, status: nextStatus, ...fields } },
+      { new: true },
     );
 
-    if (!wasAlreadyActive) {
-      await Course.findByIdAndUpdate(meta.courseId, { $inc: { enrolledCount: 1 } });
+    if (!wasActive && nextStatus === "active") {
+      await Course.updateOne({ _id: courseId }, { $inc: { enrolledCount: 1 } });
     }
 
-    // Subscriptions also emit invoice.paid, so record ledger here only for one-time payments.
-    if (session.mode === "payment" && session.amount_total && session.amount_total > 0) {
+    return enrollment;
+  }
+
+  private static async decrementEnrolledCount(courseId: unknown): Promise<void> {
+    await Course.updateOne(
+      { _id: courseId, enrolledCount: { $gt: 0 } },
+      { $inc: { enrolledCount: -1 } },
+    );
+  }
+
+  private static async onCheckoutCompleted(session: Stripe.Checkout.Session) {
+    const meta = parseMetadata(session.metadata);
+    if (!meta) return;
+
+    // Delayed payment methods can complete a checkout before the money is captured.
+    if (session.mode === "payment" && session.payment_status !== "paid") return;
+
+    const stripeCustomerId = objectIdOf(session.customer);
+    const stripeSubscriptionId = objectIdOf(session.subscription);
+    const stripePaymentIntentId = objectIdOf(session.payment_intent);
+    const now = new Date();
+
+    const enrollment = await this.activateEnrollment(
+      meta.studentId,
+      meta.courseId,
+      meta.planType,
+      {
+        stripeSessionId: session.id,
+        ...(stripeCustomerId ? { stripeCustomerId } : {}),
+        ...(stripeSubscriptionId ? { stripeSubscriptionId } : {}),
+        ...(stripePaymentIntentId ? { stripePaymentIntentId } : {}),
+        ...(meta.planType === "monthly"
+          ? {
+              currentPeriodStart: now,
+              currentPeriodEnd: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000),
+            }
+          : {}),
+      },
+    );
+
+    // Subscriptions also emit invoice.paid, so record the ledger here only for one-time payments.
+    if (
+      enrollment &&
+      session.mode === "payment" &&
+      session.amount_total &&
+      session.amount_total > 0
+    ) {
       await LedgerService.recordEntry({
         teacherId: meta.teacherId,
         courseId: meta.courseId,
@@ -100,44 +175,50 @@ export class StripeWebhookService {
         enrollmentId: enrollment._id.toString(),
         type: "earning",
         grossCents: session.amount_total,
-        stripeReferenceId:
-          typeof session.payment_intent === "string" ? session.payment_intent : session.id,
+        stripeReferenceId: stripePaymentIntentId ?? session.id,
       });
     }
   }
 
   private static async onInvoicePaid(stripe: Stripe, invoice: Stripe.Invoice) {
     const subDetails = invoice.parent?.subscription_details;
-    const subscriptionId =
-      typeof subDetails?.subscription === "string"
-        ? subDetails.subscription
-        : subDetails?.subscription?.id;
-    if (!subscriptionId || invoice.amount_paid <= 0) return;
+    const subscriptionId = objectIdOf(subDetails?.subscription);
+    if (!subscriptionId || !invoice.id || invoice.amount_paid <= 0) return;
 
-    const payments = await stripe.invoicePayments.list({
-      invoice: invoice.id,
-      status: "paid",
-      limit: 1,
-    });
-    const piRef = payments.data[0]?.payment.payment_intent;
-    const paymentIntentId = typeof piRef === "string" ? piRef : piRef?.id;
+    let enrollment = await Enrollment.findOne({ stripeSubscriptionId: subscriptionId });
 
-    const linePeriod = invoice.lines.data[0]?.period;
-    const enrollment = await Enrollment.findOneAndUpdate(
-      { stripeSubscriptionId: subscriptionId },
-      {
-        status: "active",
-        ...(paymentIntentId ? { stripePaymentIntentId: paymentIntentId } : {}),
-        ...(linePeriod
-          ? {
-              currentPeriodStart: new Date(linePeriod.start * 1000),
-              currentPeriodEnd: new Date(linePeriod.end * 1000),
-            }
-          : {}),
-      },
-      { new: true },
-    );
+    // invoice.paid can arrive before checkout.session.completed. Rebuild the
+    // enrollment from the subscription metadata instead of dropping the payment.
+    if (!enrollment) {
+      const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+      const meta = parseMetadata(subscription.metadata);
+      if (!meta || meta.planType !== "monthly") return;
+
+      enrollment = await this.activateEnrollment(
+        meta.studentId,
+        meta.courseId,
+        "monthly",
+        { stripeSubscriptionId: subscriptionId },
+        true,
+      );
+    }
     if (!enrollment) return;
+
+    const payments = await stripe.invoicePayments
+      .list({ invoice: invoice.id, status: "paid", limit: 1 })
+      .catch((err) => {
+        console.warn("[stripe] Could not load invoice payment; continuing", err);
+        return null;
+      });
+    const paymentIntentId = objectIdOf(payments?.data[0]?.payment.payment_intent);
+    const linePeriod = invoice.lines.data[0]?.period;
+
+    if (paymentIntentId) enrollment.stripePaymentIntentId = paymentIntentId;
+    if (linePeriod) {
+      enrollment.currentPeriodStart = new Date(linePeriod.start * 1000);
+      enrollment.currentPeriodEnd = new Date(linePeriod.end * 1000);
+    }
+    await enrollment.save();
 
     const course = await Course.findById(enrollment.courseId).select("teacherId");
     if (!course) return;
@@ -154,34 +235,47 @@ export class StripeWebhookService {
   }
 
   private static async onSubscriptionDeleted(subscription: Stripe.Subscription) {
-    await Enrollment.findOneAndUpdate(
-      { stripeSubscriptionId: subscription.id },
+    const enrollment = await Enrollment.findOneAndUpdate(
+      { stripeSubscriptionId: subscription.id, status: { $ne: "refunded" } },
       { status: "canceled" },
     );
+    if (enrollment?.status === "active") {
+      await this.decrementEnrolledCount(enrollment.courseId);
+    }
   }
 
   private static async onChargeRefunded(charge: Stripe.Charge) {
-    const paymentIntentId =
-      typeof charge.payment_intent === "string" ? charge.payment_intent : charge.payment_intent?.id;
+    const paymentIntentId = objectIdOf(charge.payment_intent);
     if (!paymentIntentId || charge.amount_refunded <= 0) return;
 
     const enrollment = await Enrollment.findOne({ stripePaymentIntentId: paymentIntentId });
     if (!enrollment) return;
 
-    enrollment.status = "refunded";
-    await enrollment.save();
+    const wasActive = enrollment.status === "active";
+    if (enrollment.status !== "refunded") {
+      enrollment.status = "refunded";
+      await enrollment.save();
+    }
+    if (wasActive) {
+      await this.decrementEnrolledCount(enrollment.courseId);
+    }
 
     const course = await Course.findById(enrollment.courseId).select("teacherId");
     if (!course) return;
 
-    await LedgerService.recordEntry({
-      teacherId: course.teacherId.toString(),
-      courseId: enrollment.courseId.toString(),
-      studentId: enrollment.studentId.toString(),
-      enrollmentId: enrollment._id.toString(),
-      type: "refund_reversal",
-      grossCents: charge.amount_refunded,
-      stripeReferenceId: `refund_${charge.id}_${charge.amount_refunded}`,
-    });
+    // `amount_refunded` is cumulative, so record each individual refund once.
+    // Using the refund id as the ledger reference makes retries idempotent.
+    for (const refund of charge.refunds?.data ?? []) {
+      if (!refund.id || refund.amount <= 0) continue;
+      await LedgerService.recordEntry({
+        teacherId: course.teacherId.toString(),
+        courseId: enrollment.courseId.toString(),
+        studentId: enrollment.studentId.toString(),
+        enrollmentId: enrollment._id.toString(),
+        type: "refund_reversal",
+        grossCents: refund.amount,
+        stripeReferenceId: `refund_${refund.id}`,
+      });
+    }
   }
 }

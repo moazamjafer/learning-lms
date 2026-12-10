@@ -37,6 +37,25 @@ async function seedDemo(): Promise<void> {
           approvedAt: new Date(),
         },
       });
+    } else {
+      let changed = false;
+      if (!user.roles.includes("teacher")) {
+        user.roles.push("teacher");
+        changed = true;
+      }
+      if (user.teacherProfile.status !== "approved") {
+        user.teacherProfile.status = "approved";
+        changed = true;
+      }
+      if (!user.teacherProfile.bio) {
+        user.teacherProfile.bio = t.bio;
+        changed = true;
+      }
+      if (!user.teacherProfile.approvedAt) {
+        user.teacherProfile.approvedAt = new Date();
+        changed = true;
+      }
+      if (changed) await user.save();
     }
     teacherIds.push(user._id);
   }

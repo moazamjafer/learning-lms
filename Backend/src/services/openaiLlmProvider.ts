@@ -1,90 +1,157 @@
-import { LLMProvider, LLMMessage, ToolDefinition, ToolCall } from "./aiProvider.js";
+import { env } from "../config/env.js";
+import type { LLMMessage, LLMProvider, ToolCall, ToolDefinition } from "./aiProvider.js";
+
+interface WireToolCall {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+  extra_content?: Record<string, unknown>;
+}
+
+interface WireMessage {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string | null;
+  tool_calls?: WireToolCall[];
+  tool_call_id?: string;
+}
+
+const REQUEST_TIMEOUT_MS = 60_000;
 
 /**
  * Real LLM provider backed by any OpenAI-compatible chat-completions API.
  * Configure via env: LLM_BASE_URL, LLM_API_KEY, LLM_MODEL.
  */
 export class OpenAILLMProvider implements LLMProvider {
-  private baseUrl: string;
-  private apiKey: string;
-  private model: string;
+  private baseUrl = env.llm.baseUrl;
+  private apiKey = env.llm.apiKey;
+  private model = env.llm.model;
 
-  constructor() {
-    this.baseUrl = (process.env.LLM_BASE_URL ?? "https://api.openai.com/v1").replace(/\/+$/, "");
-    this.apiKey = process.env.LLM_API_KEY ?? "";
-    this.model = process.env.LLM_MODEL ?? "gpt-4o-mini";
-  }
-
-  private headers() {
+  private headers(): Record<string, string> {
     return {
       "Content-Type": "application/json",
       ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}),
     };
   }
 
-  async chat(messages: LLMMessage[]): Promise<{ content: string }> {
+  private toWireMessages(messages: LLMMessage[]): WireMessage[] {
+    return messages.map((message) => {
+      if (message.role === "assistant" && message.toolCalls?.length) {
+        return {
+          role: "assistant" as const,
+          content: message.content || null,
+          tool_calls: message.toolCalls.map((call) => ({
+            id: call.id,
+            type: "function" as const,
+            function: {
+              name: call.name,
+              arguments: JSON.stringify(call.arguments ?? {}),
+            },
+            // Echo provider-specific data (e.g. Gemini thought_signature) verbatim.
+            ...(call.extraContent ? { extra_content: call.extraContent } : {}),
+          })),
+        };
+      }
+      if (message.role === "tool") {
+        return {
+          role: "tool" as const,
+          content: message.content,
+          tool_call_id: message.toolCallId ?? "",
+        };
+      }
+      return { role: message.role, content: message.content };
+    });
+  }
+
+  private async post(body: unknown): Promise<Record<string, unknown>> {
+    if (!this.apiKey) {
+      throw new Error("LLM_API_KEY is not configured");
+    }
+
     const res = await fetch(`${this.baseUrl}/chat/completions`, {
       method: "POST",
       headers: this.headers(),
-      body: JSON.stringify({
-        model: this.model,
-        messages: messages.map((m) => ({ role: m.role, content: m.content })),
-        temperature: 0.7,
-      }),
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
 
     if (!res.ok) {
       const text = await res.text().catch(() => "");
-      throw new Error(`LLM API error (${res.status}): ${text}`);
+      throw new Error(`LLM API error (${res.status}): ${text.slice(0, 500)}`);
     }
 
-    const data = await res.json();
-    return {
-      content: data.choices?.[0]?.message?.content ?? "",
-    };
+    return (await res.json()) as Record<string, unknown>;
+  }
+
+  async chat(messages: LLMMessage[]): Promise<{ content: string }> {
+    const data = await this.post({
+      model: this.model,
+      messages: this.toWireMessages(messages),
+      temperature: 0.7,
+      max_tokens: env.llm.maxOutputTokens,
+    });
+
+    const choices = data.choices as Array<{ message?: { content?: string } }> | undefined;
+    return { content: choices?.[0]?.message?.content ?? "" };
   }
 
   async agentCall(
     messages: LLMMessage[],
     tools: ToolDefinition[],
   ): Promise<{ content: string; reasoning: string; toolCall: ToolCall | null }> {
-    const res = await fetch(`${this.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: this.headers(),
-      body: JSON.stringify({
-        model: this.model,
-        messages: messages.map((m) => ({ role: m.role, content: m.content })),
-        tools: tools.map((t) => ({
-          type: "function",
-          function: { name: t.name, description: t.description, parameters: t.parameters },
-        })),
-        tool_choice: "auto",
-        temperature: 0.3,
-      }),
+    const data = await this.post({
+      model: this.model,
+      messages: this.toWireMessages(messages),
+      tools: tools.map((tool) => ({
+        type: "function",
+        function: {
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.parameters,
+        },
+      })),
+      tool_choice: "auto",
+      temperature: 0.3,
+      max_tokens: env.llm.maxOutputTokens,
     });
 
-    if (!res.ok) {
-      const text = await res.text().catch(() => "");
-      throw new Error(`LLM API error (${res.status}): ${text}`);
+    const choices = data.choices as
+      | Array<{
+          message?: {
+            content?: string | null;
+            tool_calls?: Array<{
+              id: string;
+              function: { name: string; arguments: string | Record<string, unknown> };
+              extra_content?: Record<string, unknown>;
+            }>;
+          };
+        }>
+      | undefined;
+    const choice = choices?.[0]?.message;
+    if (!choice) {
+      throw new Error("LLM API returned an empty response");
     }
 
-    const data = await res.json();
-    const choice = data.choices?.[0]?.message;
-    const toolCalls = choice.tool_calls;
+    const firstCall = choice.tool_calls?.[0];
+    if (firstCall) {
+      let parsedArguments: Record<string, unknown> = {};
+      if (typeof firstCall.function.arguments === "string") {
+        try {
+          parsedArguments = JSON.parse(firstCall.function.arguments) as Record<string, unknown>;
+        } catch {
+          parsedArguments = {};
+        }
+      } else if (firstCall.function.arguments) {
+        parsedArguments = firstCall.function.arguments;
+      }
 
-    if (toolCalls && toolCalls.length > 0) {
-      const tc = toolCalls[0];
-      const args =
-        typeof tc.function.arguments === "string"
-          ? JSON.parse(tc.function.arguments)
-          : tc.function.arguments;
       return {
         content: choice.content ?? "",
         reasoning: choice.content ?? "I'll use a tool to handle this request.",
         toolCall: {
-          id: tc.id,
-          name: tc.function.name,
-          arguments: args,
+          id: firstCall.id,
+          name: firstCall.function.name,
+          arguments: parsedArguments,
+          ...(firstCall.extra_content ? { extraContent: firstCall.extra_content } : {}),
         },
       };
     }
