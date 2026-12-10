@@ -46,6 +46,20 @@ export const env = {
   jwtExpiresIn: process.env.JWT_EXPIRES_IN ?? "7d",
   frontendUrl,
   frontendUrls,
+  cors: {
+    /**
+     * Allow any https://*.vercel.app origin. Off by default in development,
+     * on by default in production so preview deployments keep working.
+     * Set CORS_ALLOW_VERCEL_ORIGINS=false to restrict to the explicit allowlist.
+     *
+     * Trade-off: any Vercel-hosted site could then call this API. Auth uses
+     * Bearer tokens (not cookies), so disable this if you need strict isolation.
+     */
+    allowVercelOrigins:
+      process.env.CORS_ALLOW_VERCEL_ORIGINS !== undefined
+        ? process.env.CORS_ALLOW_VERCEL_ORIGINS === "true"
+        : (process.env.NODE_ENV ?? "development") === "production",
+  },
   cloudinary: {
     ...parseCloudinaryEnv(),
     /**

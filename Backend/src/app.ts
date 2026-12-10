@@ -1,5 +1,5 @@
-import cors from "cors";
 import express from "express";
+import { corsMiddleware } from "./config/cors.js";
 import { env } from "./config/env.js";
 import { PaymentController } from "./controllers/payment.controller.js";
 import { errorHandler } from "./middleware/errorHandler.js";
@@ -17,25 +17,9 @@ export function createApp() {
   const app = express();
   app.disable("x-powered-by");
 
-  const allowedOrigins = new Set(env.frontendUrls);
-  app.use(
-    cors({
-      origin(origin, callback) {
-        // Same-origin/non-browser requests have no Origin header.
-        if (!origin || allowedOrigins.has(origin)) {
-          return callback(null, true);
-        }
-        // Surfaced in Vercel logs; without this a CORS block is invisible
-        // server-side and looks like "the API is down".
-        console.warn(
-          `[cors] blocked origin "${origin}". Allowed: ${[...allowedOrigins].join(", ") || "(none)"}. ` +
-            "Set FRONTEND_URL on the backend project to your deployed frontend origin.",
-        );
-        return callback(null, false);
-      },
-      credentials: true,
-    }),
-  );
+  // CORS must be first: it answers preflight itself, so OPTIONS requests never
+  // reach auth, the router or the 404 handler.
+  app.use(corsMiddleware);
 
   // All API routes live on a single router so it can be mounted twice: under
   // "/api" for normal use, and at root in case a proxy/platform strips the
