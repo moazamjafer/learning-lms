@@ -10,8 +10,8 @@
  */
 
 export const GUARDRAIL_REFUSAL =
-  "I can't help with that one. Lern is here to help you with this course — " +
-  "so let's keep it focused on the material. What would you like to work through?";
+  "That's not something I can help with. Happy to work through any course material " +
+  "or general study question instead — what are you learning?";
 
 /** Adult / explicit content, including celebrity gossip about adult performers. */
 const ADULT_PATTERNS: RegExp[] = [
@@ -60,8 +60,8 @@ export function checkUserMessage(content: string): GuardrailResult {
       blocked: true,
       category: "adult",
       reply:
-        "I can't discuss that — Lern is a study tool, so adult content is off the table. " +
-        "Happy to get back to the course whenever you're ready: what would you like to cover?",
+        "I can't help with that one. If you have a study question — a concept, a formula, " +
+        "or a problem — I'm glad to explain it.",
     };
   }
 
@@ -70,8 +70,8 @@ export function checkUserMessage(content: string): GuardrailResult {
       blocked: true,
       category: "unsafe",
       reply:
-        "I can't help with that request. If you're studying security or systems, I'm glad to " +
-        "explain the concepts in a safe, defensive way — just ask.",
+        "I can't help with that. If you're studying security or systems I can explain the " +
+        "concepts in a safe, defensive way — just ask.",
     };
   }
 
@@ -80,8 +80,8 @@ export function checkUserMessage(content: string): GuardrailResult {
       blocked: true,
       category: "gossip",
       reply:
-        "That's outside what Lern covers, so I'd rather not guess at it. " +
-        `Let's keep the focus on the course — is there a topic I can explain or a problem I can walk you through?`,
+        "That's outside what I cover, so I'd rather not guess at it. " +
+        "Happy to help with any study topic instead — what subject are you working on?",
     };
   }
 
