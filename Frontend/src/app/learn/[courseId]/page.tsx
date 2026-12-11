@@ -180,7 +180,7 @@ export default function CoursePlayerPage() {
             <button
               type="button"
               onClick={() => setLernOpen((prev) => !prev)}
-              disabled={!course}
+              disabled={!course || playerLocked}
               className="btn btn-accent btn-sm"
               aria-expanded={lernOpen}
               title="Chat with Lern about this course"
@@ -189,12 +189,6 @@ export default function CoursePlayerPage() {
             </button>
           </div>
         </div>
-
-        {lernOpen && course && (
-          <div style={{ height: 520, marginBottom: "1rem" }}>
-            <LernChat courseId={courseId} courseTitle={course.title} compact />
-          </div>
-        )}
 
         {error && <div className="alert alert-error">{error}</div>}
 
@@ -221,15 +215,19 @@ export default function CoursePlayerPage() {
                 <button
                   key={option}
                   type="button"
-                  onClick={() => setTab(option)}
-                  className={`btn btn-sm ${tab === option ? "" : "btn-secondary"}`}
+                  onClick={() =>
+                    option === "lern" ? setLernOpen((prev) => !prev) : setTab(option)
+                  }
+                  className={`btn btn-sm ${
+                    tab === option || (option === "lern" && lernOpen) ? "" : "btn-secondary"
+                  }`}
                 >
                   {option === "lesson" ? "Lesson" : option === "curriculum" ? "Curriculum" : "Lern"}
                 </button>
               ))}
             </div>
 
-            <div className="player-shell">
+            <div className={lernOpen ? "player-shell has-lern" : "player-shell"}>
               <div className="player-main">
                 <div className={tab !== "lesson" ? "player-panel-hidden" : ""}>
                   <VideoStage
@@ -342,9 +340,11 @@ export default function CoursePlayerPage() {
                 </section>
               </div>
 
-              <aside className={`player-rail ${tab !== "lern" ? "player-panel-hidden" : ""}`}>
-                <LernChat courseId={courseId} courseTitle={course.title} />
-              </aside>
+              {lernOpen && (
+                <div className="player-lern">
+                  <LernChat courseId={courseId} courseTitle={course.title} compact />
+                </div>
+              )}
             </div>
           </>
         )}

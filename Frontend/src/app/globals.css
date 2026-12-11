@@ -1237,13 +1237,14 @@ tbody tr:hover { background: rgba(240, 226, 199, 0.025); }
    ============================================================ */
 .player-shell {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 390px;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.25rem;
   align-items: start;
 }
+.player-shell.has-lern { grid-template-columns: minmax(0, 1fr) 400px; }
 .player-main { min-width: 0; display: flex; flex-direction: column; gap: 1.1rem; }
-.player-rail { position: sticky; top: 88px; height: calc(100vh - 116px); min-height: 460px; }
-.player-rail .lern-chat { height: 100%; }
+.player-lern { position: sticky; top: 88px; height: calc(100vh - 116px); min-height: 460px; min-width: 0; }
+.player-lern .lern-chat { height: 100%; }
 
 .lesson-bar {
   display: flex;
@@ -1621,7 +1622,8 @@ tbody tr:hover { background: rgba(240, 226, 199, 0.025); }
 
 @media (max-width: 1120px) {
   .player-shell { grid-template-columns: minmax(0, 1fr); }
-  .player-rail { position: static; height: 70vh; }
+  .player-shell.has-lern { grid-template-columns: minmax(0, 1fr); }
+  .player-lern { position: static; height: 70vh; }
   .player-tabs { display: flex; }
   .player-panel-hidden { display: none; }
 }
@@ -1939,9 +1941,9 @@ tbody tr:hover { background: rgba(240, 226, 199, 0.025); }
 .sticky-panel { position: sticky; top: 88px; display: grid; gap: 1rem; }
 
 
-/* Expanded chat must win over container-specific height rules (e.g. .player-rail). */
+/* Expanded chat must win over container-specific height rules (e.g. .player-lern). */
 .lern-chat.is-expanded,
-.player-rail .lern-chat.is-expanded,
+.player-lern .lern-chat.is-expanded,
 .lern-main .lern-chat.is-expanded {
   position: fixed;
   inset: clamp(12px, 3vh, 40px) clamp(12px, 4vw, 80px);
@@ -1951,7 +1953,7 @@ tbody tr:hover { background: rgba(240, 226, 199, 0.025); }
 }
 @media (max-width: 720px) {
   .lern-chat.is-expanded,
-  .player-rail .lern-chat.is-expanded,
+  .player-lern .lern-chat.is-expanded,
   .lern-main .lern-chat.is-expanded {
     inset: 0;
     border-radius: 0;
