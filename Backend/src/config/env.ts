@@ -49,7 +49,9 @@ export const env = {
   cors: {
     /**
      * Allow any https://*.vercel.app origin. Off by default in development,
-     * on by default in production so preview deployments keep working.
+     * on by default everywhere else — Vercel preview deployments run with
+     * NODE_ENV=preview (not "production"), so gating on === "production"
+     * rejected them with a headerless 403 (PreflightMissingAllowOriginHeader).
      * Set CORS_ALLOW_VERCEL_ORIGINS=false to restrict to the explicit allowlist.
      *
      * Trade-off: any Vercel-hosted site could then call this API. Auth uses
@@ -58,7 +60,7 @@ export const env = {
     allowVercelOrigins:
       process.env.CORS_ALLOW_VERCEL_ORIGINS !== undefined
         ? process.env.CORS_ALLOW_VERCEL_ORIGINS === "true"
-        : (process.env.NODE_ENV ?? "development") === "production",
+        : (process.env.NODE_ENV ?? "development") !== "development",
   },
   cloudinary: {
     ...parseCloudinaryEnv(),
