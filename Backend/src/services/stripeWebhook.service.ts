@@ -64,23 +64,27 @@ export class StripeWebhookService {
     }
 
     try {
-      // Thin-payload endpoints send only an id stub as data.object — no
-      // metadata, amount, customer, etc. Fetch the snapshot event so the
-      // handlers below see the same shape they expect from snapshot payloads.
-      event = await this.hydrateIfThin(stripe, event);
+      // Payload shapes vary by endpoint configuration:
+      // - v1 snapshot: event.data.object is the full object, type unprefixed.
+      // - v1 thin: event.data.object is an {id, object} stub.
+      // - v2 thin (Workbench): no data at all; type is "v1.<type>" and
+      //   related_object identifies the real object to fetch.
+      // Normalize to (type, full object) before dispatching.
+      const eventType = event.type.replace(/^v1\./, "");
+      const object = await this.resolveEventObject(stripe, event);
 
-      switch (event.type) {
+      switch (eventType) {
         case "checkout.session.completed":
-          await this.onCheckoutCompleted(event.data.object as Stripe.Checkout.Session);
+          await this.onCheckoutCompleted(object as Stripe.Checkout.Session);
           break;
         case "invoice.paid":
-          await this.onInvoicePaid(stripe, event.data.object as Stripe.Invoice);
+          await this.onInvoicePaid(stripe, object as Stripe.Invoice);
           break;
         case "customer.subscription.deleted":
-          await this.onSubscriptionDeleted(event.data.object as Stripe.Subscription);
+          await this.onSubscriptionDeleted(object as Stripe.Subscription);
           break;
         case "charge.refunded":
-          await this.onChargeRefunded(event.data.object as Stripe.Charge);
+          await this.onChargeRefunded(object as Stripe.Charge);
           break;
       }
     } catch (err) {
@@ -94,24 +98,46 @@ export class StripeWebhookService {
   }
 
   /**
-   * Thin events carry a stub object ({ id, object } only). Detect that and
-   * retrieve the full snapshot event from the API; snapshot events pass
-   * through untouched (no extra API call).
+   * Resolves the full object for an event regardless of payload style.
+   * Snapshot events pass through untouched; thin events are hydrated by
+   * fetching the object (v2: via related_object, v1: via the snapshot event).
    */
-  private static async hydrateIfThin(stripe: Stripe, event: Stripe.Event): Promise<Stripe.Event> {
-    const object = event.data?.object as unknown as Record<string, unknown> | undefined;
-    const isThin = !object || Object.keys(object).length <= 2;
-    if (!isThin) return event;
-    // events.retrieve only works when the API key mode matches the event's
+  private static async resolveEventObject(stripe: Stripe, event: Stripe.Event): Promise<unknown> {
+    const dataObject = event.data?.object as unknown as Record<string, unknown> | undefined;
+    if (dataObject && Object.keys(dataObject).length > 2) return dataObject;
+
+    // Retrievals below only work when the API key mode matches the event
     // mode (sk_test_* for livemode:false, sk_live_* for livemode:true).
     if (event.livemode !== env.stripe.secretKey.startsWith("sk_live_")) {
       console.warn(
         `[stripe] mode mismatch: event livemode=${event.livemode} but STRIPE_SECRET_KEY is ${
           env.stripe.secretKey.startsWith("sk_live_") ? "live" : "test"
-        }; events.retrieve will fail`,
+        }; object retrieval will fail`,
       );
     }
-    return stripe.events.retrieve(event.id);
+
+    const related = (
+      event as unknown as {
+        related_object?: { id?: string; type?: string };
+      }
+    ).related_object;
+    if (related?.id && related?.type) {
+      switch (related.type) {
+        case "checkout.session":
+          return stripe.checkout.sessions.retrieve(related.id);
+        case "invoice":
+          return stripe.invoices.retrieve(related.id);
+        case "subscription":
+          return stripe.subscriptions.retrieve(related.id);
+        case "charge":
+          return stripe.charges.retrieve(related.id);
+        default:
+          break;
+      }
+    }
+
+    const snapshot = await stripe.events.retrieve(event.id);
+    return snapshot.data.object;
   }
 
   /**
