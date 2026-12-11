@@ -58,6 +58,11 @@ export class StripeWebhookService {
     }
 
     try {
+      // Thin-payload endpoints send only an id stub as data.object — no
+      // metadata, amount, customer, etc. Fetch the snapshot event so the
+      // handlers below see the same shape they expect from snapshot payloads.
+      event = await this.hydrateIfThin(stripe, event);
+
       switch (event.type) {
         case "checkout.session.completed":
           await this.onCheckoutCompleted(event.data.object as Stripe.Checkout.Session);
@@ -80,6 +85,18 @@ export class StripeWebhookService {
     }
 
     return { received: true, duplicate: false };
+  }
+
+  /**
+   * Thin events carry a stub object ({ id, object } only). Detect that and
+   * retrieve the full snapshot event from the API; snapshot events pass
+   * through untouched (no extra API call).
+   */
+  private static async hydrateIfThin(stripe: Stripe, event: Stripe.Event): Promise<Stripe.Event> {
+    const object = event.data?.object as unknown as Record<string, unknown> | undefined;
+    const isThin = !object || Object.keys(object).length <= 2;
+    if (!isThin) return event;
+    return stripe.events.retrieve(event.id);
   }
 
   /**
