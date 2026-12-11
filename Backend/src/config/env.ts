@@ -74,13 +74,13 @@ export const env = {
     playbackTtlSeconds: parseNumber(process.env.MEDIA_PLAYBACK_TTL_SECONDS, 7200),
   },
   stripe: {
-    secretKey: process.env.STRIPE_SECRET_KEY ?? "",
-    webhookSecret: process.env.STRIPE_WEBHOOK_SECRET ?? "",
+    secretKey: (process.env.STRIPE_SECRET_KEY ?? "").trim(),
+    webhookSecret: (process.env.STRIPE_WEBHOOK_SECRET ?? "").trim(),
     platformFeePercent: parseNumber(process.env.PLATFORM_FEE_PERCENT, 20),
   },
   llm: {
     mode: process.env.LLM_MODE ?? "auto",
-    apiKey: process.env.LLM_API_KEY ?? "",
+    apiKey: (process.env.LLM_API_KEY ?? "").trim(),
     baseUrl: (process.env.LLM_BASE_URL ?? "https://api.openai.com/v1").replace(/\/+$/, ""),
     model: process.env.LLM_MODEL ?? "gpt-4o-mini",
     /** Hard cap on tokens the model may generate per call (cost guard). */

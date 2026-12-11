@@ -44,7 +44,13 @@ export class StripeWebhookService {
     let event: Stripe.Event;
     try {
       event = stripe.webhooks.constructEvent(rawBody, signature, env.stripe.webhookSecret);
-    } catch {
+    } catch (err) {
+      // Log the precise reason (signature mismatch vs timestamp tolerance);
+      // StripeError messages never contain the secret itself.
+      console.warn(
+        "[stripe] webhook signature verification failed:",
+        err instanceof Error ? err.message : err,
+      );
       throw new AppError(400, "Invalid Stripe webhook signature");
     }
 
@@ -96,6 +102,15 @@ export class StripeWebhookService {
     const object = event.data?.object as unknown as Record<string, unknown> | undefined;
     const isThin = !object || Object.keys(object).length <= 2;
     if (!isThin) return event;
+    // events.retrieve only works when the API key mode matches the event's
+    // mode (sk_test_* for livemode:false, sk_live_* for livemode:true).
+    if (event.livemode !== env.stripe.secretKey.startsWith("sk_live_")) {
+      console.warn(
+        `[stripe] mode mismatch: event livemode=${event.livemode} but STRIPE_SECRET_KEY is ${
+          env.stripe.secretKey.startsWith("sk_live_") ? "live" : "test"
+        }; events.retrieve will fail`,
+      );
+    }
     return stripe.events.retrieve(event.id);
   }
 

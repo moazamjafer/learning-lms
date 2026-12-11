@@ -26,11 +26,14 @@ function ToolSteps({ message }: { message: ChatMessage }) {
 export default function LernTranscript({
   messages,
   sending,
-  hasSession,
+  courseId,
+  courseTitle,
 }: {
   messages: ChatMessage[];
   sending: boolean;
-  hasSession: boolean;
+  /** Null = general Lern chat; set = scoped to one course. */
+  courseId: string | null;
+  courseTitle: string;
 }) {
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -41,11 +44,30 @@ export default function LernTranscript({
   return (
     <div className="lern-transcript">
       {messages.length === 0 && (
-        <p className="muted" style={{ fontSize: "0.85rem" }}>
-          {hasSession
-            ? "Ask anything about this course."
-            : "Send a message to start a conversation."}
-        </p>
+        <div style={{ padding: "1.5rem 0.5rem", maxWidth: 520 }}>
+          {courseId ? (
+            <>
+              <h3 style={{ fontSize: "1.35rem", marginBottom: "0.4rem" }}>
+                Let&apos;s learn about {courseTitle}
+              </h3>
+              <p className="muted" style={{ fontSize: "0.88rem" }}>
+                Ask me anything about this course — its lessons, concepts, examples, or a
+                practice problem. I&apos;ll answer from the course material first.
+              </p>
+            </>
+          ) : (
+            <>
+              <h3 style={{ fontSize: "1.35rem", marginBottom: "0.4rem" }}>
+                What should we learn today?
+              </h3>
+              <p className="muted" style={{ fontSize: "0.88rem" }}>
+                I&apos;m Lern, your general tutor — ask about maths, science, programming,
+                exams, or any topic. To chat about one course specifically, open it and use
+                its Ask Lern button.
+              </p>
+            </>
+          )}
+        </div>
       )}
 
       {messages.map((message) =>

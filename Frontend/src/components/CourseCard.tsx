@@ -20,6 +20,15 @@ export function CourseCard({ course, index }: { course: CourseListItem; index: n
     <Link href={`/courses/${course._id}`} className="index-row">
       <div className="index-cell index-course">
         <span className="index-no">{String(index).padStart(2, "0")}</span>
+        <span className="course-thumb" aria-hidden="true">
+          {course.thumbnailUrl ? (
+            <img src={course.thumbnailUrl} alt="" loading="lazy" />
+          ) : (
+            <span className="course-thumb-fallback">
+              {course.title.charAt(0).toUpperCase()}
+            </span>
+          )}
+        </span>
         <span className="index-title-wrap">
           <span className="index-title">{course.title}</span>
           <span className="index-desc">{course.description}</span>

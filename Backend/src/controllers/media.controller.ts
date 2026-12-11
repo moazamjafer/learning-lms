@@ -11,6 +11,15 @@ export class MediaController {
     }
   }
 
+  static imageUploadSignature(req: Request, res: Response, next: NextFunction): void {
+    try {
+      const payload = MediaService.createImageUploadSignature(req.user!.id);
+      res.json(payload);
+    } catch (err) {
+      next(err);
+    }
+  }
+
   static async deleteVideo(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const { publicId } = req.body as { publicId?: string };

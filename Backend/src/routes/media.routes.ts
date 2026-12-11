@@ -7,4 +7,5 @@ export const mediaRouter = Router();
 mediaRouter.use(requireAuth, requireApprovedTeacher);
 
 mediaRouter.post("/upload-signature", MediaController.uploadSignature);
+mediaRouter.post("/image-upload-signature", MediaController.imageUploadSignature);
 mediaRouter.delete("/video", MediaController.deleteVideo);

@@ -50,6 +50,37 @@ export class StripeService {
       throw new AppError(400, "You are already enrolled in this course");
     }
 
+    // Free course (both prices unset/0): enroll instantly, no Stripe involved.
+    const isFreeCourse =
+      !course.pricing.oneTimePriceCents && !course.pricing.monthlyPriceCents;
+    if (isFreeCourse) {
+      const existing = await Enrollment.findOne({ studentId, courseId });
+      if (existing) {
+        const wasActive = existing.status === "active";
+        existing.planType = "one_time";
+        existing.status = "active";
+        existing.stripeCustomerId = undefined;
+        existing.stripeSubscriptionId = undefined;
+        existing.stripeSessionId = undefined;
+        existing.stripePaymentIntentId = undefined;
+        existing.currentPeriodStart = undefined;
+        existing.currentPeriodEnd = undefined;
+        await existing.save();
+        if (!wasActive) {
+          await Course.updateOne({ _id: courseId }, { $inc: { enrolledCount: 1 } });
+        }
+      } else {
+        await Enrollment.create({
+          studentId,
+          courseId,
+          planType: "one_time",
+          status: "active",
+        });
+        await Course.updateOne({ _id: courseId }, { $inc: { enrolledCount: 1 } });
+      }
+      return { checkoutUrl: null, enrolled: true, sessionId: null };
+    }
+
     const unitAmount =
       planType === "one_time"
         ? course.pricing.oneTimePriceCents

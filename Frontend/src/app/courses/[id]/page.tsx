@@ -16,6 +16,8 @@ function CourseDetailContent() {
   const [course, setCourse] = useState<CourseDetail | null>(null);
   const [isEnrolled, setIsEnrolled] = useState(false);
   const [previewLesson, setPreviewLesson] = useState<LessonItem | null>(null);
+  const [previewSrc, setPreviewSrc] = useState<string | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
   const [error, setError] = useState("");
   const [busyPlan, setBusyPlan] = useState<string | null>(null);
 
@@ -45,7 +47,8 @@ function CourseDetailContent() {
         ),
       );
     } catch {
-      // Non-fatal: the course page still renders with locked lessons.
+      // Fail closed: never keep a stale "enrolled" flag from another course.
+      setIsEnrolled(false);
     }
   }, [id, user]);
 
@@ -56,7 +59,7 @@ function CourseDetailContent() {
   // Stripe webhooks can land a moment after the redirect back from checkout.
   useEffect(() => {
     if (searchParams.get("checkout") !== "success") return;
-    const timers = [2000, 6000].map((delay) =>
+    const timers = [2000, 6000, 12000, 20000].map((delay) =>
       setTimeout(() => {
         void refreshEnrollments();
         void refreshCourse();
@@ -73,14 +76,49 @@ function CourseDetailContent() {
     setError("");
     setBusyPlan(planType);
     try {
-      const data = await apiFetch<{ checkoutUrl: string }>("/payments/checkout", {
-        method: "POST",
-        body: JSON.stringify({ courseId: id, planType }),
-      });
-      if (data.checkoutUrl) window.location.href = data.checkoutUrl;
+      const data = await apiFetch<{ checkoutUrl: string | null; enrolled?: boolean }>(
+        "/payments/checkout",
+        {
+          method: "POST",
+          body: JSON.stringify({ courseId: id, planType }),
+        },
+      );
+      if (data.checkoutUrl) {
+        window.location.href = data.checkoutUrl;
+        return;
+      }
+      if (data.enrolled) {
+        // Free course: enrollment already created server-side, go straight in.
+        router.push(`/learn/${id}`);
+        return;
+      }
+      setBusyPlan(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Checkout failed");
       setBusyPlan(null);
+    }
+  };
+
+  const watchLesson = async (lesson: LessonItem) => {
+    if (!user) {
+      router.push("/login");
+      return;
+    }
+    if (!lesson._id) return;
+    setError("");
+    setPreviewBusy(true);
+    try {
+      // Always go through the playback endpoint: it re-checks entitlement
+      // (free preview, enrollment, or ownership) and returns a signed URL.
+      const data = await apiFetch<{ url: string }>(
+        `/playback/courses/${id}/lessons/${lesson._id}`,
+      );
+      setPreviewSrc(data.url);
+      setPreviewLesson(lesson);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not play this lesson");
+    } finally {
+      setPreviewBusy(false);
     }
   };
 
@@ -124,6 +162,9 @@ function CourseDetailContent() {
       <section className="card" style={{ padding: "1.75rem" }}>
         <div className="between">
           <span className="badge badge-primary">{course.status}</span>
+          {!course.pricing.oneTimePriceCents && !course.pricing.monthlyPriceCents && (
+            <span className="badge badge-success">Free</span>
+          )}
           <span className="muted">By {teacherName} · {course.enrolledCount} students</span>
         </div>
 
@@ -165,20 +206,36 @@ function CourseDetailContent() {
                     : `Subscribe ${formatMoney(course.pricing.monthlyPriceCents)}/mo (Pro-rata cancel)`}
                 </button>
               ) : null}
+
+              {!course.pricing.oneTimePriceCents && !course.pricing.monthlyPriceCents && (
+                <button
+                  onClick={() => startCheckout("one_time")}
+                  disabled={busyPlan !== null}
+                  className="btn"
+                >
+                  {busyPlan === "one_time" ? "Enrolling..." : "Enroll Free"}
+                </button>
+              )}
             </>
           )}
         </div>
       </section>
 
-      {previewLesson?.videoUrl && (
+      {previewLesson && previewSrc && (
         <section className="card mt-3">
           <div className="between" style={{ marginBottom: "0.75rem" }}>
             <h3>Free Preview: {previewLesson.title}</h3>
-            <button onClick={() => setPreviewLesson(null)} className="btn btn-secondary btn-sm">
+            <button
+              onClick={() => {
+                setPreviewLesson(null);
+                setPreviewSrc(null);
+              }}
+              className="btn btn-secondary btn-sm"
+            >
               Close
             </button>
           </div>
-          <video controls src={previewLesson.videoUrl} style={{ width: "100%", borderRadius: 10, maxHeight: 420, background: "#000" }} />
+          <video controls src={previewSrc} style={{ width: "100%", borderRadius: 10, maxHeight: 420, background: "#000" }} />
         </section>
       )}
 
@@ -199,9 +256,10 @@ function CourseDetailContent() {
                         </span>
                       )}
                     </div>
-                    {lesson.videoUrl ? (
+                    {lesson.hasVideo && !lesson.isLocked ? (
                       <button
-                        onClick={() => setPreviewLesson(lesson)}
+                        onClick={() => void watchLesson(lesson)}
+                        disabled={previewBusy}
                         className="btn btn-secondary btn-sm"
                       >
                         Watch

@@ -47,7 +47,9 @@ function LernWorkspace() {
       setActiveCourseId((current) => {
         if (current && allCourses.some((c) => c._id === current)) return current;
         if (requested && allCourses.some((c) => c._id === requested)) return requested;
-        return allCourses[0]?._id ?? null;
+        // Default landing is the general chat; course scope comes from the
+        // course's own Ask Lern button / ?courseId= deep link, or the sidebar.
+        return null;
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load courses");

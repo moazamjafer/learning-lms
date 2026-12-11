@@ -69,9 +69,22 @@ async function uploadToCloudinary(
       }
     };
 
-    xhr.onerror = () => reject(new Error("Network error uploading video"));
+    xhr.onerror = () => reject(new Error("Network error during upload"));
     xhr.send(formData);
   });
+}
+
+export interface UploadedImageResult {
+  url: string;
+  publicId: string;
+}
+
+export async function uploadImageToCloudinary(
+  file: File,
+  onProgress: (percent: number) => void,
+): Promise<UploadedImageResult> {
+  const result = await uploadToCloudinary("/media/image-upload-signature", file, onProgress);
+  return { url: result.url, publicId: result.publicId };
 }
 
 export async function uploadVideoToCloudinary(

@@ -382,7 +382,12 @@ const LernChat = forwardRef<LernChatHandle, LernChatProps>(function LernChat(
 
       {error && <div className="lern-chat-error">{error}</div>}
 
-      <LernTranscript messages={messages} sending={sending} hasSession={Boolean(activeSessionId)} />
+      <LernTranscript
+        messages={messages}
+        sending={sending}
+        courseId={courseId}
+        courseTitle={courseTitle}
+      />
 
       {files.length > 0 && (
         <div className="lern-chat-files">
@@ -426,7 +431,13 @@ const LernChat = forwardRef<LernChatHandle, LernChatProps>(function LernChat(
               void sendMessage(event as unknown as FormEvent);
             }
           }}
-          placeholder={mode === "agent" ? "Ask Lern to solve or explain…" : "Message Lern…"}
+          placeholder={
+            mode === "agent"
+              ? "Ask Lern to solve or explain…"
+              : courseId
+                ? `Message Lern about ${courseTitle}…`
+                : "What should we learn today?"
+          }
           rows={1}
           disabled={sending}
           className="lern-input"

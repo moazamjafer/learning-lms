@@ -218,9 +218,6 @@ export class CourseService {
 
     if (nextStatus === "published") {
       const allLessons = course.modules.flatMap((m) => m.lessons);
-      const hasPrice =
-        (course.pricing.oneTimePriceCents ?? 0) > 0 ||
-        (course.pricing.monthlyPriceCents ?? 0) > 0;
 
       if (allLessons.length === 0) {
         throw new AppError(400, "Add at least one lesson before publishing");
@@ -231,12 +228,8 @@ export class CourseService {
           "Upload a video for at least one lesson before publishing",
         );
       }
-      if (!hasPrice) {
-        throw new AppError(
-          400,
-          "Set a one-time or monthly price before publishing",
-        );
-      }
+      // No price = free course. Both prices null/0 is a valid publish state;
+      // students then enroll instantly without Stripe (see StripeService).
     }
 
     course.status = nextStatus;

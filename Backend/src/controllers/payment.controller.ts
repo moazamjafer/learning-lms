@@ -29,8 +29,17 @@ export class PaymentController {
     try {
       const signature = req.headers["stripe-signature"];
       if (!signature || typeof signature !== "string") {
+        console.warn("[stripe] webhook missing stripe-signature header");
         res.status(400).json({ error: "Missing stripe-signature header" });
         return;
+      }
+      if (!Buffer.isBuffer(req.body)) {
+        // Raw-body parsing did not run for this request (wrong content-type
+        // or route order) — signature verification cannot succeed.
+        console.warn(
+          "[stripe] webhook body is not a raw Buffer; content-type=",
+          req.headers["content-type"] ?? "(none)",
+        );
       }
 
       const result = await StripeWebhookService.handleWebhook(req.body as Buffer, signature);

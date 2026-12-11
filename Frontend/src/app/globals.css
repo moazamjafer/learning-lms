@@ -1464,7 +1464,25 @@ tbody tr:hover { background: rgba(240, 226, 199, 0.025); }
 .index-row:hover .index-title { color: var(--ochre); }
 
 .index-cell { min-width: 0; }
-.index-course { display: flex; gap: 1rem; align-items: baseline; }
+.index-course { display: flex; gap: 1rem; align-items: center; }
+.course-thumb {
+  width: 104px;
+  height: 68px;
+  border-radius: 10px;
+  overflow: hidden;
+  flex: 0 0 auto;
+  background: var(--bg-elevated);
+  border: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.course-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.course-thumb-fallback {
+  font-family: var(--font-display), serif;
+  font-size: 1.4rem;
+  color: var(--ochre);
+}
 .index-no {
   font-family: var(--font-display), serif;
   font-size: 0.8rem;
@@ -1598,6 +1616,7 @@ tbody tr:hover { background: rgba(240, 226, 199, 0.025); }
   .index-meta { grid-area: meta; justify-content: flex-end; }
   .index-price { grid-area: price; min-width: 84px; }
   .index-arrow { display: none; }
+  .course-thumb { width: 76px; height: 54px; }
 }
 
 @media (max-width: 1120px) {

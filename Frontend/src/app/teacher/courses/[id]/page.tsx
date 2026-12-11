@@ -10,6 +10,7 @@ import CourseSidebar, {
   type PublishCheck,
 } from "@/components/studio/CourseSidebar";
 import { apiFetch } from "@/lib/api";
+import { uploadImageToCloudinary } from "@/lib/cloudinary";
 import { formatMoney, type CourseDetail, type CourseStatus, type ModuleItem } from "@/lib/types";
 
 export default function TeacherCourseEditorPage() {
@@ -23,6 +24,8 @@ export default function TeacherCourseEditorPage() {
   const [addingModule, setAddingModule] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [thumbBusy, setThumbBusy] = useState(false);
+  const [thumbProgress, setThumbProgress] = useState(0);
 
   const loadCourse = useCallback(async () => {
     try {
@@ -115,6 +118,26 @@ export default function TeacherCourseEditorPage() {
     }
   };
 
+  const uploadThumbnail = async (file: File) => {
+    setError("");
+    setMessage("");
+    setThumbBusy(true);
+    setThumbProgress(0);
+    try {
+      const uploaded = await uploadImageToCloudinary(file, setThumbProgress);
+      const res = await apiFetch<{ course: CourseDetail }>(`/courses/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ thumbnailUrl: uploaded.url }),
+      });
+      setCourse(res.course);
+      setMessage("Thumbnail updated");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Thumbnail upload failed");
+    } finally {
+      setThumbBusy(false);
+    }
+  };
+
   const deleteCourse = async () => {
     if (
       !window.confirm(
@@ -147,7 +170,7 @@ export default function TeacherCourseEditorPage() {
     { label: "At least one module", done: (course?.modules.length ?? 0) > 0 },
     { label: "At least one lesson", done: lessonCount > 0 },
     { label: "At least one lesson with video", done: videoCount > 0 },
-    { label: "A price set", done: hasPrice },
+    { label: hasPrice ? "Price set" : "Free course (no price needed)", done: true },
   ];
   const publishReady = checks.every((check) => check.done);
 
@@ -176,7 +199,11 @@ export default function TeacherCourseEditorPage() {
                   <span className={`status-dot is-${course.status}`}>{course.status}</span>
                   <span className="muted" style={{ fontSize: "0.78rem" }}>
                     {course.enrolledCount} enrolled · {lessonCount} lessons ·{" "}
-                    {formatMoney(course.pricing?.oneTimePriceCents)} one-time
+                    {course.pricing?.oneTimePriceCents
+                      ? `${formatMoney(course.pricing.oneTimePriceCents)} one-time`
+                      : course.pricing?.monthlyPriceCents
+                        ? `${formatMoney(course.pricing.monthlyPriceCents)}/mo`
+                        : "Free"}
                   </span>
                 </div>
                 <h1>{course.title}</h1>
@@ -219,6 +246,67 @@ export default function TeacherCourseEditorPage() {
                 </button>
               </div>
             </header>
+
+            <section
+              className="card mt-3"
+              style={{ display: "flex", gap: "1rem", alignItems: "center", flexWrap: "wrap" }}
+            >
+              {course.thumbnailUrl ? (
+                <img
+                  src={course.thumbnailUrl}
+                  alt="Course thumbnail"
+                  style={{
+                    width: 176,
+                    height: 104,
+                    objectFit: "cover",
+                    borderRadius: 10,
+                    border: "1px solid var(--border)",
+                  }}
+                />
+              ) : (
+                <div
+                  className="muted"
+                  style={{
+                    width: 176,
+                    height: 104,
+                    borderRadius: 10,
+                    border: "1px dashed var(--border)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    fontSize: "0.82rem",
+                  }}
+                >
+                  No thumbnail
+                </div>
+              )}
+              <div>
+                <h3 style={{ fontSize: "1rem" }}>Course thumbnail</h3>
+                <p className="muted mt-1" style={{ fontSize: "0.82rem" }}>
+                  Shown in the catalog list. A clear image makes your course stand out.
+                </p>
+                <div className="row mt-2" style={{ gap: "0.5rem" }}>
+                  <label className="btn btn-secondary btn-sm" style={{ cursor: "pointer" }}>
+                    {thumbBusy
+                      ? `Uploading… ${thumbProgress}%`
+                      : course.thumbnailUrl
+                        ? "Change thumbnail"
+                        : "Upload thumbnail"}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      hidden
+                      disabled={thumbBusy}
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        event.target.value = "";
+                        if (file) void uploadThumbnail(file);
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+            </section>
 
             <div className="builder" style={{ marginTop: "1.75rem" }}>
               <section>

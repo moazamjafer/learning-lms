@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { RoleGuard } from "@/components/RoleGuard";
+import { useAuth } from "@/context/auth-context";
 import LernChat from "@/components/LernChat";
 import VideoStage from "@/components/player/VideoStage";
 import { apiFetch } from "@/lib/api";
@@ -13,6 +14,7 @@ type MobileTab = "lesson" | "curriculum" | "lern";
 
 export default function CoursePlayerPage() {
   const { courseId } = useParams<{ courseId: string }>();
+  const { user } = useAuth();
 
   const [course, setCourse] = useState<CourseDetail | null>(null);
   const [completedIds, setCompletedIds] = useState<Set<string>>(new Set());
@@ -94,13 +96,25 @@ export default function CoursePlayerPage() {
 
   const activeCompleted = Boolean(activeLesson?._id && completedIds.has(activeLesson._id));
 
+  // The player itself is entitlement-gated: only enrolled students, the
+  // owning teacher, and admins may enter. Free previews live on the course
+  // page. (Backend playback checks remain the hard security boundary.)
+  const isCourseOwner = Boolean(
+    course &&
+      user &&
+      typeof course.teacherId === "object" &&
+      user.id === course.teacherId._id,
+  );
+  const isAdminUser = Boolean(user?.roles.includes("admin"));
+  const playerLocked = Boolean(course) && !isEnrolled && !isCourseOwner && !isAdminUser;
+
   // Videos are private: a short-lived signed URL is minted per lesson open.
   useEffect(() => {
     setPlaybackUrl(null);
     setPlaybackError("");
 
     const lessonId = activeLesson?._id;
-    if (!lessonId || activeLesson?.isLocked || !activeLesson?.hasVideo) return;
+    if (!lessonId || playerLocked || activeLesson?.isLocked || !activeLesson?.hasVideo) return;
 
     let cancelled = false;
     void (async () => {
@@ -119,7 +133,7 @@ export default function CoursePlayerPage() {
     return () => {
       cancelled = true;
     };
-  }, [activeLesson, courseId]);
+  }, [activeLesson, courseId, playerLocked]);
 
   const currentIndex = flatLessons.findIndex((l) => l._id === activeLesson?._id);
   const nextLesson = currentIndex >= 0 ? flatLessons[currentIndex + 1] : undefined;
@@ -186,6 +200,20 @@ export default function CoursePlayerPage() {
 
         {!course ? (
           <div className="card">Loading course player…</div>
+        ) : playerLocked ? (
+          <div className="card" style={{ textAlign: "center", padding: "2.5rem 1.5rem" }}>
+            <div style={{ fontSize: "2rem" }} aria-hidden="true">
+              🔒
+            </div>
+            <h2 style={{ marginTop: "0.75rem" }}>This course is locked</h2>
+            <p className="muted mt-1">
+              Enroll to watch the lessons. Free-preview lessons are available on the course
+              page.
+            </p>
+            <Link href={`/courses/${courseId}`} className="btn mt-3">
+              View course &amp; enroll
+            </Link>
+          </div>
         ) : (
           <>
             <div className="player-tabs">

@@ -59,6 +59,33 @@ export class MediaService {
   }
 
   /**
+   * Upload signature for course thumbnails. Unlike videos these are public
+   * marketing assets (default `upload` delivery type is fine and required —
+   * a catalog <img> cannot use an authenticated URL).
+   */
+  static createImageUploadSignature(teacherId: string) {
+    configureCloudinary();
+
+    const timestamp = Math.floor(Date.now() / 1000);
+    const folder = `lms-thumbnails/${teacherId}`;
+    const signature = cloudinary.utils.api_sign_request(
+      { timestamp, folder },
+      env.cloudinary.apiSecret,
+    );
+
+    return {
+      uploadParams: {
+        api_key: env.cloudinary.apiKey,
+        timestamp: String(timestamp),
+        signature,
+        folder,
+      },
+      cloudName: env.cloudinary.cloudName,
+      resourceType: "image" as const,
+    };
+  }
+
+  /**
    * Mints a signed playback URL for an authenticated asset.
    * The caller must have already verified the viewer's entitlement.
    *
