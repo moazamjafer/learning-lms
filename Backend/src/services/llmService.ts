@@ -101,7 +101,7 @@ function curriculumOutline(course: Pick<ICourse, "modules">): string {
 }
 
 function buildSystemPrompt(
-  course: ICourse,
+  course: ICourse | null,
   mode: ChatMode,
   fileContext: string,
 ): string {
@@ -115,14 +115,25 @@ function buildSystemPrompt(
       ? `\nIn this mode you may use a tool to solve a numerical problem, explain a concept with an analogy, or generate a practice problem. Prefer answering directly when that is enough.`
       : `\nExplain with analogies when they genuinely help.`;
 
-  return `${role}
-
-CURRENT COURSE: "${course.title}"
+  const courseSection = course
+    ? `CURRENT COURSE: "${course.title}"
 Course description: ${course.description || "N/A"}
 Curriculum:
-${curriculumOutline(course) || "(no lessons yet)"}
+${curriculumOutline(course) || "(no lessons yet)"}`
+    : `CURRENT CONTEXT: General learning chat — no specific course selected. Answer any educational question directly.`;
+
+  const scope = course
+    ? SCOPE_RULES
+    : SCOPE_RULES.replace(
+        "1. Your primary focus is the course above. Use its curriculum and examples whenever they fit.",
+        "1. This is a general learning chat with no specific course. Answer any educational question directly — maths, science, programming, exams, study skills.",
+      );
+
+  return `${role}
+
+${courseSection}
 ${fileContext}
-${SCOPE_RULES}
+${scope}
 
 ${FORMAT_RULES}${toolNote}`;
 }
@@ -151,13 +162,18 @@ async function assertCourseAccess(
   if (viewer.roles.includes("admin")) return;
   if (course.teacherId.toString() === viewer.id) return;
 
+  // Published courses are visible in the catalog to every logged-in user, and
+  // chat only exposes catalog-level metadata (title, description, curriculum
+  // outline) — so course chat stays live without an active enrollment.
+  if (course.status === "published") return;
+
   const enrolled = await Enrollment.exists({
     studentId: viewer.id,
     courseId: course._id,
     status: "active",
   });
   if (!enrolled) {
-    throw new AppError(403, "Active enrollment required to chat with Lern");
+    throw new AppError(403, "This course is not available for chat");
   }
 }
 
@@ -176,7 +192,17 @@ async function loadSessionForOwner(sessionId: string, userId: string) {
 }
 
 export class LLMService {
-  static async createSession(viewer: TokenPayload, courseId: string, mode: ChatMode = "chat") {
+  static async createSession(viewer: TokenPayload, courseId: string | null, mode: ChatMode = "chat") {
+    // Null course = general chat, open to any logged-in user, no enrollment needed.
+    if (courseId === null) {
+      return ChatSession.create({
+        courseId: null,
+        userId: viewer.id,
+        title: "New chat",
+        mode,
+      });
+    }
+
     if (!mongoose.isValidObjectId(courseId)) {
       throw new AppError(400, "Invalid course ID");
     }
@@ -199,6 +225,11 @@ export class LLMService {
       throw new AppError(400, "Invalid course ID");
     }
     return ChatSession.find({ courseId, userId }).sort({ updatedAt: -1 });
+  }
+
+  /** General (course-less) conversations for this user. */
+  static async listGeneralSessions(userId: string) {
+    return ChatSession.find({ userId, courseId: null }).sort({ updatedAt: -1 });
   }
 
   /** Deletes a conversation and everything in it. Owner-only. */
@@ -273,11 +304,12 @@ export class LLMService {
     fileIds?: string[];
   }) {
     const session = await loadSessionForOwner(sessionId, viewer.id);
-    const course = await Course.findById(session.courseId);
-    if (!course) {
-      throw new AppError(404, "Course not found");
+    // Null courseId = general chat. A deleted course also degrades to general
+    // context instead of failing the conversation outright.
+    const course = session.courseId ? await Course.findById(session.courseId) : null;
+    if (session.courseId && course) {
+      await assertCourseAccess(course, viewer);
     }
-    await assertCourseAccess(course, viewer);
 
     const [historyDocs, files] = await Promise.all([
       ChatMessage.find({ sessionId }).sort({ createdAt: -1 }).limit(HISTORY_LIMIT),
@@ -345,11 +377,14 @@ export class LLMService {
           executeTool: (toolCall, context) =>
             executeTool(toolCall, {
               ...context,
-              courseId: session.courseId.toString(),
-              courseTitle: course.title,
-              modules: course.modules,
+              courseId: session.courseId?.toString() ?? "",
+              courseTitle: course?.title ?? "General Lern",
+              modules: course?.modules ?? [],
             }),
-          context: { courseId: session.courseId.toString(), courseTitle: course.title },
+          context: {
+            courseId: session.courseId?.toString() ?? "",
+            courseTitle: course?.title ?? "General Lern",
+          },
           maxIterations: env.llm.maxAgentSteps,
         });
         assistantContent = result.finalContent;

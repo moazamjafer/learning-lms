@@ -22,6 +22,8 @@ chatRouter.post("/sessions", ChatController.createSession);
 chatRouter.get("/courses", ChatController.listCourses);
 // Cross-course conversation list — must stay above "/sessions/:courseId".
 chatRouter.get("/sessions", ChatController.listAllSessions);
+// General (course-less) conversations — must also stay above "/sessions/:courseId".
+chatRouter.get("/sessions/general", ChatController.listGeneralSessions);
 chatRouter.get("/sessions/:courseId", ChatController.listSessions);
 chatRouter.get("/sessions/:sessionId/messages", ChatController.getMessages);
 chatRouter.post("/sessions/:sessionId/messages", messageLimiter, ChatController.sendMessage);

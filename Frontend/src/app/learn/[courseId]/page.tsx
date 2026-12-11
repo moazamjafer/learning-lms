@@ -24,6 +24,7 @@ export default function CoursePlayerPage() {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [tab, setTab] = useState<MobileTab>("lesson");
+  const [lernOpen, setLernOpen] = useState(false);
   const [openModules, setOpenModules] = useState<Set<string>>(new Set());
 
   const flatLessons = useMemo(
@@ -162,11 +163,24 @@ export default function CoursePlayerPage() {
           </div>
           <div className="row" style={{ gap: "0.9rem" }}>
             <span className="pill is-live">{completionPercent}% complete</span>
-            <Link href={`/chat?courseId=${courseId}`} className="btn btn-secondary btn-sm">
-              Open Lern workspace
-            </Link>
+            <button
+              type="button"
+              onClick={() => setLernOpen((prev) => !prev)}
+              disabled={!course}
+              className="btn btn-accent btn-sm"
+              aria-expanded={lernOpen}
+              title="Chat with Lern about this course"
+            >
+              💬 Ask Lern
+            </button>
           </div>
         </div>
+
+        {lernOpen && course && (
+          <div style={{ height: 520, marginBottom: "1rem" }}>
+            <LernChat courseId={courseId} courseTitle={course.title} compact />
+          </div>
+        )}
 
         {error && <div className="alert alert-error">{error}</div>}
 

@@ -1,13 +1,13 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { RoleGuard } from "@/components/RoleGuard";
 import LernChat, { type LernChatHandle } from "@/components/LernChat";
 import LernSidebar from "@/components/lern/LernSidebar";
 import { apiFetch } from "@/lib/api";
 import type { AccessibleCourse, RecentSession } from "@/lib/chat-client";
+import type { CourseDetail } from "@/lib/types";
 
 function LernWorkspace() {
   const searchParams = useSearchParams();
@@ -24,12 +24,30 @@ function LernWorkspace() {
   const loadCourses = useCallback(async () => {
     try {
       const res = await apiFetch<{ courses: AccessibleCourse[] }>("/chat/courses");
-      setCourses(res.courses);
+      let allCourses = res.courses;
       const requested = searchParams.get("courseId");
+
+      // A course deep-linked from the watch studio may not be in the accessible
+      // list (e.g. the viewer is not enrolled). Fetch its title so Lern can open
+      // scoped to that course anyway; any logged-in user may chat about a
+      // published course.
+      if (requested && !allCourses.some((c) => c._id === requested)) {
+        try {
+          const detail = await apiFetch<{ course: CourseDetail }>(`/courses/${requested}`);
+          allCourses = [
+            { _id: detail.course._id, title: detail.course.title, status: detail.course.status },
+            ...allCourses,
+          ];
+        } catch {
+          // Not fetchable (draft/deleted) — fall through to accessible/general.
+        }
+      }
+
+      setCourses(allCourses);
       setActiveCourseId((current) => {
-        if (current && res.courses.some((c) => c._id === current)) return current;
-        if (requested && res.courses.some((c) => c._id === requested)) return requested;
-        return res.courses[0]?._id ?? null;
+        if (current && allCourses.some((c) => c._id === current)) return current;
+        if (requested && allCourses.some((c) => c._id === requested)) return requested;
+        return allCourses[0]?._id ?? null;
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load courses");
@@ -52,7 +70,7 @@ function LernWorkspace() {
     })();
   }, [loadCourses, loadRecent]);
 
-  const handleSelectCourse = (courseId: string) => {
+  const handleSelectCourse = (courseId: string | null) => {
     setActiveCourseId(courseId);
     setActiveSessionId(null);
     setDrawerOpen(false);
@@ -60,7 +78,7 @@ function LernWorkspace() {
   };
 
   const handleSelectSession = (session: RecentSession) => {
-    if (session.courseId?._id) setActiveCourseId(session.courseId._id);
+    setActiveCourseId(session.courseId?._id ?? null);
     setActiveSessionId(session._id);
     setDrawerOpen(false);
   };
@@ -113,17 +131,8 @@ function LernWorkspace() {
 
         {error && <div className="alert alert-error mt-2">{error}</div>}
 
-        {!loading && courses.length === 0 ? (
-          <div className="card mt-3">
-            <h2>No courses available</h2>
-            <p className="muted mt-1">
-              Lern works per-course. Enrol in a course (or create one as a teacher) to start
-              chatting.
-            </p>
-            <Link href="/" className="btn mt-2">
-              Browse Catalog
-            </Link>
-          </div>
+        {loading ? (
+          <div className="card mt-3">Loading Lern…</div>
         ) : (
           <div className="lern-shell mt-3">
             <LernSidebar
@@ -141,19 +150,15 @@ function LernWorkspace() {
             />
 
             <div className="lern-main">
-              {activeCourse ? (
-                <LernChat
-                  key={activeCourse._id}
-                  ref={chatRef}
-                  courseId={activeCourse._id}
-                  courseTitle={activeCourse.title}
-                  sessionId={activeSessionId}
-                  onSessionChange={setActiveSessionId}
-                  showSessionBar={false}
-                />
-              ) : (
-                <div className="card">Pick a course to start chatting with Lern.</div>
-              )}
+              <LernChat
+                key={activeCourse?._id ?? "general"}
+                ref={chatRef}
+                courseId={activeCourse?._id ?? null}
+                courseTitle={activeCourse?.title ?? "General topics — ask me anything"}
+                sessionId={activeSessionId}
+                onSessionChange={setActiveSessionId}
+                showSessionBar={false}
+              />
             </div>
           </div>
         )}

@@ -23,8 +23,8 @@ function useGroupedSessions(sessions: RecentSession[]) {
     const groups = new Map<string, { label: string; sessions: RecentSession[] }>();
 
     for (const session of meaningful) {
-      const key = session.courseId?._id ?? "__removed__";
-      const label = session.courseId?.title ?? "Course removed";
+      const key = session.courseId?._id ?? "__general__";
+      const label = session.courseId?.title ?? "General";
       const group = groups.get(key) ?? { label, sessions: [] };
       group.sessions.push(session);
       groups.set(key, group);
@@ -51,7 +51,7 @@ export default function LernSidebar({
   recentSessions: RecentSession[];
   activeCourseId: string | null;
   activeSessionId: string | null;
-  onSelectCourse: (courseId: string) => void;
+  onSelectCourse: (courseId: string | null) => void;
   onSelectSession: (session: RecentSession) => void;
   onDeleteSession: (session: RecentSession) => void;
   onCreate: () => void;
@@ -90,9 +90,18 @@ export default function LernSidebar({
             {loading && courses.length === 0 && <p className="muted">Loading…</p>}
             {!loading && courses.length === 0 && (
               <p className="muted" style={{ fontSize: "0.82rem" }}>
-                No courses available yet.
+                No courses yet — General chat is open.
               </p>
             )}
+            <button
+              type="button"
+              onClick={() => onSelectCourse(null)}
+              className={`btn btn-sm ${activeCourseId === null ? "btn-accent" : "btn-secondary"}`}
+              style={{ justifyContent: "flex-start", textAlign: "left", width: "100%" }}
+              title="Ask Lern anything, no course needed"
+            >
+              <span className="lern-ellipsis">🌐 General — ask anything</span>
+            </button>
             {courses.map((course) => (
               <button
                 key={course._id}
@@ -115,7 +124,6 @@ export default function LernSidebar({
               type="button"
               onClick={onCreate}
               className="btn btn-sm btn-accent"
-              disabled={!activeCourseId}
             >
               + New
             </button>
@@ -172,7 +180,6 @@ export default function LernSidebar({
                             <button
                               type="button"
                               onClick={() => onSelectSession(session)}
-                              disabled={!session.courseId}
                               className="lern-history-item"
                               title={session.title}
                             >

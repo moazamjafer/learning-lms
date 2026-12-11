@@ -31,7 +31,8 @@ export interface LernChatHandle {
 }
 
 interface LernChatProps {
-  courseId: string;
+  /** Null = general Lern chat, not tied to any course. */
+  courseId: string | null;
   courseTitle: string;
   sessionId?: string | null;
   onSessionChange?: (id: string | null) => void;
@@ -98,7 +99,9 @@ const LernChat = forwardRef<LernChatHandle, LernChatProps>(function LernChat(
 
   const loadSessions = useCallback(async () => {
     try {
-      const res = await apiFetch<{ sessions: ChatSession[] }>(`/chat/sessions/${courseId}`);
+      const res = await apiFetch<{ sessions: ChatSession[] }>(
+        courseId ? `/chat/sessions/${courseId}` : "/chat/sessions/general",
+      );
       setSessions(res.sessions);
 
       const exists = (id: string | null) => Boolean(id) && res.sessions.some((s) => s._id === id);

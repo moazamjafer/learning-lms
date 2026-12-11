@@ -18,7 +18,8 @@ export interface ChatMessage {
 
 export interface ChatSession {
   _id: string;
-  courseId: string;
+  /** Null for general (course-less) chats. */
+  courseId: string | null;
   userId: string;
   title: string;
   mode: ChatMode;

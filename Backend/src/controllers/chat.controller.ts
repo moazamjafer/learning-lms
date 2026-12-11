@@ -16,11 +16,12 @@ export class ChatController {
   ): Promise<void> {
     try {
       const { courseId, mode } = req.body as {
-        courseId?: string;
+        courseId?: string | null;
         mode?: unknown;
       };
-      if (!courseId) {
-        res.status(400).json({ error: "courseId is required" });
+      // Omitted/null courseId = general chat (no enrollment required).
+      if (courseId !== undefined && courseId !== null && typeof courseId !== "string") {
+        res.status(400).json({ error: "courseId must be a string or null" });
         return;
       }
       const parsedMode = parseMode(mode);
@@ -29,7 +30,7 @@ export class ChatController {
         return;
       }
 
-      const session = await LLMService.createSession(req.user!, courseId, parsedMode);
+      const session = await LLMService.createSession(req.user!, courseId ?? null, parsedMode);
       res.status(201).json({ session });
     } catch (err) {
       next(err);
@@ -46,6 +47,15 @@ export class ChatController {
         req.user!.id,
         req.params.courseId,
       );
+      res.json({ sessions });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async listGeneralSessions(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const sessions = await LLMService.listGeneralSessions(req.user!.id);
       res.json({ sessions });
     } catch (err) {
       next(err);
